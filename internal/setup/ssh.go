@@ -21,7 +21,34 @@ type certificates struct {
 	owner    []byte
 }
 
-func sshArgs(opts Options) []string {
+type SSHOptions struct {
+	Destination  string
+	Executable   string
+	SSHPort      int
+	IdentityFile string
+	KnownHosts   string
+	Batch        bool
+}
+
+func (opts SSHOptions) validate() error {
+	if strings.HasPrefix(opts.Destination, "-") || opts.Destination == "" || strings.ContainsAny(opts.Destination, " \r\n\t\x00") {
+		return errors.New("invalid SSH destination")
+	}
+	if opts.SSHPort < 0 || opts.SSHPort > 65535 {
+		return errors.New("invalid SSH port")
+	}
+	return nil
+}
+
+func (opts SSHOptions) command(ctx context.Context, args ...string) *exec.Cmd {
+	executable := opts.Executable
+	if executable == "" {
+		executable = "ssh"
+	}
+	return exec.CommandContext(ctx, executable, append(opts.args(), args...)...)
+}
+
+func (opts SSHOptions) args() []string {
 	args := []string{
 		"-o", "StrictHostKeyChecking=ask",
 		"-o", "ForwardAgent=no",
@@ -46,10 +73,10 @@ func sshArgs(opts Options) []string {
 	return args
 }
 
-func sshHostName(ctx context.Context, opts Options) (string, error) {
+func (opts SSHOptions) hostName(ctx context.Context) (string, error) {
 	check, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(check, "ssh", append(sshArgs(opts), "-G", "-T", "--", opts.Destination)...)
+	cmd := opts.command(check, "-G", "-T", "--", opts.Destination)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("read OpenSSH configuration: %w", err)
@@ -62,14 +89,25 @@ func sshHostName(ctx context.Context, opts Options) (string, error) {
 	return "", errors.New("OpenSSH did not report a host for this destination")
 }
 
+func (opts SSHOptions) remoteCommand(ctx context.Context, script string) *exec.Cmd {
+	tty := "-tt"
+	if opts.Batch {
+		tty = "-T"
+	}
+	return opts.command(ctx, tty, "--", opts.Destination, script)
+}
+
+func (opts SSHOptions) sudo() string {
+	if opts.Batch {
+		return "sudo -n -H"
+	}
+	return "sudo -H"
+}
+
 func deploy(ctx context.Context, opts Options, host, port string, csr []byte, input io.Reader, progress io.Writer) (certificates, error) {
 	archive, err := bundle(host, port, opts.Image, csr)
 	if err != nil {
 		return certificates{}, err
-	}
-	tty, sudo := "-tt", "sudo -H"
-	if opts.Batch {
-		tty, sudo = "-T", "sudo -n -H"
 	}
 	// The archive contains a public certificate request and release assets only.
 	// Sending it as an argument leaves the terminal available for SSH and sudo.
@@ -82,9 +120,9 @@ printf '%s' '` + base64.StdEncoding.EncodeToString(archive) + `' | base64 -d | t
 if [ "$(id -u)" -eq 0 ]; then
     sh "$stage/bootstrap.sh" "$stage"
 else
-    ` + sudo + ` sh "$stage/bootstrap.sh" "$stage"
+    ` + opts.sudo() + ` sh "$stage/bootstrap.sh" "$stage"
 fi`
-	cmd := exec.CommandContext(ctx, "ssh", append(sshArgs(opts), tty, "--", opts.Destination, remote)...)
+	cmd := opts.remoteCommand(ctx, remote)
 	var output replyTail
 	cmd.Stdin, cmd.Stderr = input, progress
 	if opts.Batch {

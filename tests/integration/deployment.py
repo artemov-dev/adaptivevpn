@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from pathlib import Path
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -143,8 +144,10 @@ def exercise(image, work):
         known_hosts.write_text(f"{VPS_IP} {' '.join(host_pub)}\n")
 
         remote_image = REGISTRY_IP + ":5000/" + producer
-        args = [work / "avp-admin", "setup", "-batch", "-identity", identity, "-known-hosts", known_hosts,
-                "-image", remote_image, "-port", VPN_PORT, "-output", profile, f"avp-test@{VPS_IP}"]
+        ssh_args = ["-batch", "-identity", identity, "-known-hosts", known_hosts]
+        target = f"avp-test@{VPS_IP}"
+        args = [work / "avp-admin", "setup", *ssh_args,
+                "-image", remote_image, "-port", VPN_PORT, "-output", profile, target]
         print("Testing SSH bootstrap on Debian without Docker packages", flush=True)
         run(*args, timeout=600)
         state = snapshot(profile)
@@ -164,6 +167,22 @@ def exercise(image, work):
         check_traffic(network, work, profile)
         assert snapshot(profile) == state
         print("Repeat installation, container recreation and the original VPN profile passed", flush=True)
+
+        def manage(action, *flags):
+            return run(work / "avp-admin", action, *ssh_args, *flags, target, timeout=100,
+                       env={**os.environ, "AVP_SSH": shutil.which("ssh")})
+
+        assert "healthy" in manage("status", "-ssh", shutil.which("ssh"))
+        assert "AdaptiveVPN listening" in manage("logs")
+        manage("stop")
+        assert "Exited" in manage("status")
+        manage("start")
+        assert "healthy" in manage("status")
+        manage("restart")
+        assert "healthy" in manage("status")
+        check_traffic(network, work, profile)
+        assert snapshot(profile) == state
+        print("SSH status, logs, stop, start and restart passed with the original profile", flush=True)
 
 
 def main():

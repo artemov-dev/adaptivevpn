@@ -100,6 +100,19 @@ def assert_restored(client, snapshot, resolver):
     assert connect_ipv6(client), "ordinary IPv6 did not return after disconnect"
 
 
+def use_wsl_ipv4_rules(client):
+    ip = enter(client, "ip", "-4")
+    run(*ip, "rule", "del", "priority", "0", "lookup", "local")
+    run(*ip, "rule", "add", "priority", "2", "lookup", "local")
+    for protocol in ("tcp", "udp"):
+        run(*ip, "rule", "add", "priority", "0", "iif", "vclient", "ipproto", protocol, "lookup", "local")
+        for table in ("127", "128"):
+            run(*ip, "rule", "add", "priority", "1", "ipproto", protocol, "lookup", table)
+    run(*ip, "route", "add", "127.0.0.1/32", "dev", "vclient", "table", "127")
+    run(*ip, "route", "add", "198.51.100.2/32", "dev", "vclient", "table", "128")
+    run(*ip, "route", "add", "10.0.0.0/8", "via", "198.51.100.1")
+
+
 def check_http(client, host=TEST_NAME):
     body = run(*enter(client, "curl", "--noproxy", "*", "--max-time", "15", "-fsS",
                      f"http://{host}:8080/", mounts=True))
@@ -195,6 +208,46 @@ def exercise(work, original_net, original_mount):
                     assert avp_client.poll() is None
                 check_http(client, OUTSIDE)
                 stop(avp_client)
+            assert_restored(client, before_client, resolver)
+
+            use_wsl_ipv4_rules(client)
+            before_client = network_snapshot(client)
+            with process(*client_cmd, ready="AdaptiveVPN tunnel active") as avp_client:
+                rules = json.loads(run(*enter(client, "ip", "-N", "-j", "-4", "rule", "show")))
+                assert [rule["priority"] for rule in rules if rule.get("table") == "42421"] == [3]
+                run(*enter(client, PYTHON, "-c", """
+import socket
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+    try:
+        other.sendto(b'direct probe', ('198.51.100.1', 8443))
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError('another UDP socket bypassed the tunnel firewall')
+"""))
+                check_http(client)
+                stop(avp_client)
+            assert_restored(client, before_client, resolver)
+
+            for conflicting_route in (
+                ("10.73.0.2/32", "via", "198.51.100.1"),
+                ("10.73.0.0/24", "dev", "vclient"),
+            ):
+                run(*enter(client, "ip", "-4", "route", "add", *conflicting_route))
+                conflict_snapshot = network_snapshot(client)
+                rejected = subprocess.run(client_cmd, capture_output=True, text=True, timeout=12)
+                assert rejected.returncode == 1 and "overlaps an existing IPv4 route" in rejected.stderr, rejected.stderr
+                assert_restored(client, conflict_snapshot, resolver)
+                run(*enter(client, "ip", "-4", "route", "del", *conflicting_route))
+            assert_restored(client, before_client, resolver)
+
+            blocking_rule = ("priority", "1", "ipproto", "udp", "lookup", "main")
+            run(*enter(client, "ip", "-4", "rule", "add", *blocking_rule))
+            blocked_snapshot = network_snapshot(client)
+            rejected = subprocess.run(client_cmd, capture_output=True, text=True, timeout=12)
+            assert rejected.returncode == 1 and "routing policy prevents DNS" in rejected.stderr, rejected.stderr
+            assert_restored(client, blocked_snapshot, resolver)
+            run(*enter(client, "ip", "-4", "rule", "del", *blocking_rule))
             assert_restored(client, before_client, resolver)
 
             resolver.unlink()

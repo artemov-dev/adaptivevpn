@@ -45,13 +45,15 @@ func run(ctx context.Context, path string, sessionOnly bool) error {
 		return err
 	}
 	var socket net.PacketConn
+	var outerPort uint16
 	if !sessionOnly {
-		marked, err := linuxnet.OpenOuterSocket()
+		outer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
 		if err != nil {
-			return err
+			return fmt.Errorf("open the QUIC socket: %w", err)
 		}
-		defer marked.Close()
-		socket = marked
+		defer outer.Close()
+		socket = outer
+		outerPort = outer.LocalAddr().(*net.UDPAddr).AddrPort().Port()
 	}
 	session, err := connectip.Dial(ctx, profile, socket)
 	if err != nil {
@@ -65,7 +67,7 @@ func run(ctx context.Context, path string, sessionOnly bool) error {
 			err = closeErr
 		}
 	} else {
-		network, err := linuxnet.ActivateClient(profile, session.Address, session.Remote)
+		network, err := linuxnet.ActivateClient(profile, session.Address, session.Remote, outerPort)
 		if err != nil {
 			return err
 		}
