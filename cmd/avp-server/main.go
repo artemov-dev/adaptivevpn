@@ -1,7 +1,10 @@
+//go:build linux
+
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -12,11 +15,14 @@ import (
 	"syscall"
 
 	"adaptivevpn/internal/config"
+	"adaptivevpn/internal/linuxnet"
 	"adaptivevpn/internal/transport/connectip"
+	"adaptivevpn/internal/tunnel"
 )
 
 func main() {
 	path := flag.String("config", "", "path to the server JSON configuration")
+	sessionOnly := flag.Bool("session-only", false, "test CONNECT-IP without configuring the network")
 	flag.Parse()
 	if *path == "" || flag.NArg() != 0 {
 		flag.Usage()
@@ -26,13 +32,13 @@ func main() {
 	log.SetOutput(io.Discard)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *path); err != nil {
+	if err := run(ctx, *path, *sessionOnly); err != nil {
 		fmt.Fprintln(os.Stderr, "avp-server:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, path string) error {
+func run(ctx context.Context, path string, sessionOnly bool) error {
 	profile, err := config.LoadServer(path)
 	if err != nil {
 		return err
@@ -42,6 +48,29 @@ func run(ctx context.Context, path string) error {
 		return err
 	}
 	defer socket.Close()
+	if sessionOnly {
+		fmt.Printf("AdaptiveVPN listening on %s/UDP\n", socket.LocalAddr())
+		return connectip.Serve(ctx, socket, profile, nil)
+	}
+	network, err := linuxnet.ActivateServer(profile)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	router := tunnel.NewRouter(network)
+	dispatch := make(chan error, 1)
+	go func() {
+		dispatch <- router.Dispatch()
+		cancel()
+	}()
+
 	fmt.Printf("AdaptiveVPN listening on %s/UDP\n", socket.LocalAddr())
-	return connectip.Serve(ctx, socket, profile)
+	serveErr := connectip.Serve(ctx, socket, profile, router.Forward)
+	cleanupErr := network.Close()
+	dispatchErr := <-dispatch
+	if errors.Is(dispatchErr, os.ErrClosed) {
+		dispatchErr = nil
+	}
+	return errors.Join(serveErr, dispatchErr, cleanupErr)
 }

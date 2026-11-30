@@ -151,7 +151,7 @@ func expectCLIRejection(t *testing.T, exe, profile, message string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, exe, "-config", profile).CombinedOutput()
+	out, err := exec.CommandContext(ctx, exe, "-session-only", "-config", profile).CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() != 1 || !bytes.Contains(out, []byte(message)) {
 		t.Fatalf("expected exit 1 with %q, got %v\n%s", message, err, out)
@@ -168,7 +168,7 @@ type cliProcess struct {
 func startCLI(t *testing.T, exe, profile, marker string) *cliProcess {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	p := &cliProcess{cmd: exec.CommandContext(ctx, exe, "-config", profile), done: make(chan struct{})}
+	p := &cliProcess{cmd: exec.CommandContext(ctx, exe, "-session-only", "-config", profile), done: make(chan struct{})}
 	p.cmd.Stderr = &p.stderr
 	stdout, err := p.cmd.StdoutPipe()
 	if err != nil {
