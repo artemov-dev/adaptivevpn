@@ -30,15 +30,22 @@ func relay(ctx context.Context, session *connectip.Session, receive, send func(c
 	go func() { results <- send(child) }()
 	go func() { results <- session.Wait(child) }()
 	err := <-results
+	// Closing the network also stops its worker and may cancel ctx.
+	canceled := ctx.Err() != nil
 	cancel()
-	session.Close()
+	closeErr := session.Close()
 	var cleanup error
 	if closeDevice != nil {
 		cleanup = closeDevice()
 	}
 	<-results
 	<-results
-	if ctx.Err() != nil || errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) {
+	if canceled {
+		return cleanup
+	}
+	if closeErr != nil {
+		err = closeErr
+	} else if errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) {
 		err = nil
 	}
 	return errors.Join(err, cleanup)

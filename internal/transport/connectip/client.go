@@ -56,9 +56,10 @@ func Dial(ctx context.Context, profile config.Client, socket net.PacketConn) (*S
 	tlsConfig := profile.TLS.Clone()
 	tlsConfig.NextProtos = []string{http3.NextProtoH3}
 	quicConfig := &quic.Config{
-		EnableDatagrams: true,
-		MaxIdleTimeout:  45 * time.Second,
-		KeepAlivePeriod: 15 * time.Second,
+		EnableDatagrams:   true,
+		MaxIdleTimeout:    45 * time.Second,
+		KeepAlivePeriod:   15 * time.Second,
+		InitialPacketSize: minimumQUICPacketSize,
 	}
 	var qconn *quic.Conn
 	if socket == nil {

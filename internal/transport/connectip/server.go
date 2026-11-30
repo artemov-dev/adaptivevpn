@@ -29,6 +29,7 @@ func Serve(ctx context.Context, socket net.PacketConn, profile config.Server, fo
 		QUICConfig: &quic.Config{
 			MaxIdleTimeout:     45 * time.Second,
 			MaxIncomingStreams: 4,
+			InitialPacketSize:  minimumQUICPacketSize,
 		},
 		EnableDatagrams:   true,
 		MaxHeaderBytes:    8 << 10,

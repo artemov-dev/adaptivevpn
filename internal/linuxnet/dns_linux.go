@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -14,13 +15,17 @@ import (
 
 const resolvConf = "/etc/resolv.conf"
 
-func (n *Network) configureDNS(servers []netip.Addr) error {
+func (n *networkChanges) configureDNS(servers []netip.Addr) error {
 	if target, err := os.Readlink(resolvConf); err == nil {
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(filepath.Dir(resolvConf), target)
 		}
 		if filepath.Clean(target) == "/run/systemd/resolve/stub-resolv.conf" {
 			n.undo = append(n.undo, func() error {
+				// resolved removes per-link settings when the kernel removes the TUN.
+				if _, err := net.InterfaceByName(clientTUN); err != nil {
+					return nil
+				}
 				_, err := command("", "resolvectl", "revert", clientTUN)
 				return err
 			})
