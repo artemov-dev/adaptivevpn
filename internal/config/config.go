@@ -1,0 +1,218 @@
+package config
+
+import (
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+const (
+	TunnelPath = "/avp/v1/connect-ip"
+	defaultMTU = 1150
+)
+
+type Client struct {
+	Endpoint       *url.URL
+	TLS            *tls.Config
+	IPv4DNSServers []netip.Addr
+	MTU            int
+}
+
+type Server struct {
+	Endpoint *url.URL
+	Listen   string
+	TLS      *tls.Config
+	Devices  map[[sha256.Size]byte]netip.Addr
+}
+
+func LoadClient(path string) (Client, error) {
+	var raw struct {
+		SchemaVersion  int          `json:"schema_version"`
+		Endpoint       string       `json:"endpoint"`
+		ServerCAFile   string       `json:"server_ca_file"`
+		ClientCertFile string       `json:"client_cert_file"`
+		ClientKeyFile  string       `json:"client_key_file"`
+		IPv4DNSServers []netip.Addr `json:"ipv4_dns_servers"`
+		MTU            int          `json:"mtu"`
+	}
+	if err := readJSON(path, &raw); err != nil {
+		return Client{}, err
+	}
+	endpoint, err := parseEndpoint(raw.SchemaVersion, raw.Endpoint)
+	if err != nil {
+		return Client{}, err
+	}
+	if raw.MTU == 0 {
+		raw.MTU = defaultMTU
+	}
+	if raw.MTU < 576 || raw.MTU > defaultMTU {
+		return Client{}, fmt.Errorf("mtu must be between 576 and %d", defaultMTU)
+	}
+	for _, addr := range raw.IPv4DNSServers {
+		if !IsTunnelIPv4(addr) {
+			return Client{}, errors.New("ipv4_dns_servers must contain only unicast IPv4 addresses reachable through the tunnel")
+		}
+	}
+	cert, roots, err := loadTLSFiles(path, raw.ClientCertFile, raw.ClientKeyFile, raw.ServerCAFile)
+	if err != nil {
+		return Client{}, err
+	}
+	return Client{
+		Endpoint: endpoint,
+		TLS: &tls.Config{
+			MinVersion:             tls.VersionTLS13,
+			ServerName:             endpoint.Hostname(),
+			Certificates:           []tls.Certificate{cert},
+			RootCAs:                roots,
+			SessionTicketsDisabled: true,
+		},
+		IPv4DNSServers: raw.IPv4DNSServers,
+		MTU:            raw.MTU,
+	}, nil
+}
+
+func LoadServer(path string) (Server, error) {
+	var raw struct {
+		SchemaVersion  int    `json:"schema_version"`
+		Endpoint       string `json:"endpoint"`
+		Listen         string `json:"listen"`
+		ServerCertFile string `json:"server_cert_file"`
+		ServerKeyFile  string `json:"server_key_file"`
+		ClientCAFile   string `json:"client_ca_file"`
+		Devices        []struct {
+			Fingerprint string     `json:"certificate_sha256"`
+			IPv4        netip.Addr `json:"ipv4"`
+		} `json:"devices"`
+	}
+	if err := readJSON(path, &raw); err != nil {
+		return Server{}, err
+	}
+	endpoint, err := parseEndpoint(raw.SchemaVersion, raw.Endpoint)
+	if err != nil {
+		return Server{}, err
+	}
+	host, port, err := net.SplitHostPort(raw.Listen)
+	if err != nil || !validPort(port, true) {
+		return Server{}, errors.New("listen must be an address with a numeric UDP port")
+	}
+	if host != "" {
+		if _, err := netip.ParseAddr(host); err != nil {
+			return Server{}, errors.New("listen host must be an IP address or empty")
+		}
+	}
+	devices := make(map[[sha256.Size]byte]netip.Addr, len(raw.Devices))
+	used := make(map[netip.Addr]bool, len(raw.Devices))
+	for i, device := range raw.Devices {
+		digest, err := hex.DecodeString(device.Fingerprint)
+		if err != nil || len(digest) != sha256.Size {
+			return Server{}, fmt.Errorf("devices[%d].certificate_sha256 must have 64 hexadecimal digits", i)
+		}
+		if !IsTunnelIPv4(device.IPv4) {
+			return Server{}, fmt.Errorf("devices[%d].ipv4 must be a unicast IPv4 address suitable for the tunnel", i)
+		}
+		fingerprint := [sha256.Size]byte(digest)
+		if _, exists := devices[fingerprint]; exists {
+			return Server{}, fmt.Errorf("devices[%d] has a duplicate certificate fingerprint", i)
+		}
+		if used[device.IPv4] {
+			return Server{}, fmt.Errorf("devices[%d] has a duplicate IPv4 address", i)
+		}
+		devices[fingerprint] = device.IPv4
+		used[device.IPv4] = true
+	}
+	cert, roots, err := loadTLSFiles(path, raw.ServerCertFile, raw.ServerKeyFile, raw.ClientCAFile)
+	if err != nil {
+		return Server{}, err
+	}
+	return Server{
+		Endpoint: endpoint,
+		Listen:   raw.Listen,
+		TLS: &tls.Config{
+			MinVersion:             tls.VersionTLS13,
+			Certificates:           []tls.Certificate{cert},
+			ClientAuth:             tls.RequireAndVerifyClientCert,
+			ClientCAs:              roots,
+			SessionTicketsDisabled: true,
+		},
+		Devices: devices,
+	}, nil
+}
+
+func IsTunnelIPv4(addr netip.Addr) bool {
+	return addr.Is4() && addr.IsGlobalUnicast() && addr.As4()[0] < 224 && addr.As4()[0] != 0
+}
+
+func parseEndpoint(version int, raw string) (*url.URL, error) {
+	if version != 1 {
+		return nil, errors.New("schema_version must be 1")
+	}
+	endpoint, err := url.Parse(raw)
+	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil ||
+		endpoint.EscapedPath() != TunnelPath || endpoint.ForceQuery || endpoint.RawQuery != "" || strings.Contains(raw, "#") ||
+		strings.ContainsAny(endpoint.Host, "{}%") || strings.HasSuffix(endpoint.Host, ":") {
+		return nil, fmt.Errorf("endpoint must be an HTTPS URL with path %s and no credentials, query, or fragment", TunnelPath)
+	}
+	if port := endpoint.Port(); port != "" && !validPort(port, false) {
+		return nil, errors.New("endpoint must use a valid UDP port")
+	}
+	return endpoint, nil
+}
+
+func validPort(text string, allowZero bool) bool {
+	port, err := strconv.ParseUint(text, 10, 16)
+	return err == nil && (allowZero || port > 0)
+}
+
+func readJSON(path string, value any) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(file)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil {
+		return fmt.Errorf("invalid profile: %w", err)
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		return errors.New("invalid profile: expected a single JSON object")
+	}
+	return nil
+}
+
+func loadTLSFiles(profilePath, certFile, keyFile, caFile string) (tls.Certificate, *x509.CertPool, error) {
+	if certFile == "" || keyFile == "" || caFile == "" {
+		return tls.Certificate{}, nil, errors.New("certificate, key, and CA paths are required")
+	}
+	location := func(file string) string {
+		if filepath.IsAbs(file) {
+			return file
+		}
+		return filepath.Join(filepath.Dir(profilePath), file)
+	}
+	cert, err := tls.LoadX509KeyPair(location(certFile), location(keyFile))
+	if err != nil {
+		return tls.Certificate{}, nil, fmt.Errorf("load TLS certificate and key: %w", err)
+	}
+	pemData, err := os.ReadFile(location(caFile))
+	if err != nil {
+		return tls.Certificate{}, nil, fmt.Errorf("load TLS CA: %w", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pemData) {
+		return tls.Certificate{}, nil, errors.New("TLS CA file contains no usable certificates")
+	}
+	return cert, roots, nil
+}
