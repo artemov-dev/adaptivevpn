@@ -4,7 +4,7 @@
 
 ## Запуск с компьютера владельца
 
-В выпуске GitHub Actions скачайте архив `avp-linux-amd64.tar.gz` или `avp-linux-arm64.tar.gz` и распакуйте его. `avp-admin` из архива использует адрес и digest своего серверного образа в GHCR.
+Скачайте архив `avp-linux-amd64.tar.gz` или `avp-linux-arm64.tar.gz` из последнего релиза и распакуйте его. `avp-admin` из архива использует адрес и digest своего серверного образа в GHCR. [Релизы AdaptiveVPN](https://github.com/artemov-dev/adaptivevpn/releases)
 
 ```sh
 ./avp-admin setup admin@vpn.example.org
@@ -15,7 +15,7 @@ sudo ./avp-client -config ./avp-profile/client.json
 
 ```sh
 go build -o ./bin/ ./cmd/avp-admin ./cmd/avp-client
-./bin/avp-admin setup -image ghcr.io/artemov-dev/avp-server:0.1.0 admin@vpn.example.org
+./bin/avp-admin setup -image ghcr.io/artemov-dev/avp-server:0.1.1 admin@vpn.example.org
 ```
 
 Можно использовать SSH-алиас из `~/.ssh/config`. Утилита использует системный OpenSSH. При первом соединении сверяйте отпечаток ключа хоста с отпечатком в панели VPS или консоли провайдера. Опция `-identity` задаёт путь к локальному SSH-ключу. `-ssh-port` переопределяет SSH-порт отдельно от `-port`. При автоматизации `-batch` требует заранее проверенный ключ хоста и беспарольный вход с настроенным `sudo` без пароля либо пользователя `root`. [OpenSSH](https://man.openbsd.org/ssh.1)
