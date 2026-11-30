@@ -25,7 +25,7 @@ func run(args []string) int {
 	}
 	action := args[0]
 	switch action {
-	case "setup", "status", "logs", "start", "stop", "restart":
+	case "setup", "status", "logs", "start", "stop", "restart", "update":
 	case "-h", "-help", "--help":
 		usage()
 		return 0
@@ -35,11 +35,15 @@ func run(args []string) int {
 	}
 	flags := flag.NewFlagSet("avp-admin "+action, flag.ExitOnError)
 	var opts setup.Options
+	var version string
 	flags.StringVar(&opts.Executable, "ssh", os.Getenv("AVP_SSH"), "SSH executable, defaults to ssh (use ssh.exe for Windows keys from WSL)")
 	flags.IntVar(&opts.SSHPort, "ssh-port", 0, "SSH port override")
 	flags.StringVar(&opts.IdentityFile, "identity", "", "SSH private key path override")
 	flags.StringVar(&opts.KnownHosts, "known-hosts", "", "known_hosts file override")
 	flags.BoolVar(&opts.Batch, "batch", false, "disable SSH prompts and use passwordless sudo")
+	if action == "update" {
+		flags.StringVar(&version, "version", "", "server release version, for example 0.1.1")
+	}
 	if action == "setup" {
 		flags.StringVar(&opts.Image, "image", releaseImage, "Docker image with an explicit tag or digest")
 		flags.StringVar(&opts.VPNHost, "vpn-host", "", "public IPv4 address or name, defaults to the SSH HostName")
@@ -56,7 +60,7 @@ func run(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if action != "setup" {
-		if err := setup.Manage(ctx, opts.SSHOptions, action, os.Stdin, os.Stdout, os.Stderr); err != nil {
+		if err := setup.Manage(ctx, opts.SSHOptions, action, version, os.Stdin, os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "avp-admin:", err)
 			return 1
 		}
@@ -76,5 +80,5 @@ func run(args []string) int {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: avp-admin {setup|status|logs|start|stop|restart} [options] [user@]host")
+	fmt.Fprintln(os.Stderr, "Usage: avp-admin {setup|status|logs|start|stop|restart|update} [options] [user@]host")
 }

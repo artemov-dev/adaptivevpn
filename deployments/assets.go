@@ -7,3 +7,6 @@ var Compose []byte
 
 //go:embed bootstrap.sh
 var Bootstrap []byte
+
+//go:embed manage.sh
+var Manage string
