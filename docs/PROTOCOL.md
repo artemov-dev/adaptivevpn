@@ -58,6 +58,8 @@ openssl x509 -in device.pem -outform DER | openssl dgst -sha256 -r
 
 ## Локальный запуск
 
+Для установки сервера на чистый VPS используйте [автоматическую настройку по SSH](DEPLOYMENT.md).
+
 Для полного туннеля на обеих сторонах нужны Linux, `ip`, `nft`, доступ к `/dev/net/tun` и права на настройку сети. Сервер ожидает включённый IPv4 forwarding в своём сетевом пространстве. Хостовый файрвол должен пропускать выбранный входящий UDP-порт и пересылку трафика с `avps0` на внешний интерфейс. AVP добавляет свои правила, а действующий файрвол продолжает применять свою политику. [TUN/TAP](https://docs.kernel.org/networking/tuntap.html) · [IPv4 forwarding](https://docs.kernel.org/networking/ip-sysctl.html) · [Правила nftables](https://netfilter.org/projects/nftables/manpage.html)
 
 Соберите CLI обычным пользователем и запустите соответствующий бинарник на каждом узле.

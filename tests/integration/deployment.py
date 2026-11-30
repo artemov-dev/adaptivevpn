@@ -1,0 +1,180 @@
+"""Verify SSH bootstrap, registry pull and TUN traffic in disposable Docker containers."""
+
+from contextlib import ExitStack
+from pathlib import Path
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = "avp-pass5-fixture:local"
+SUBNET = "203.0.113.224/28"
+VPS_IP, REGISTRY_IP, OUTSIDE_IP = "203.0.113.226", "203.0.113.227", "203.0.113.228"
+VPN_PORT = "18443"
+STATE = "/var/lib/adaptivevpn"
+PROFILE_FILES = ("client.json", "device.key", "device.pem", "server-ca.pem")
+
+FIXTURE_DOCKERFILE = """\
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    openssh-server ca-certificates curl openssl iproute2 nftables sudo python3 \\
+    && rm -rf /var/lib/apt/lists/*
+"""
+
+OBSERVER = """\
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Observer(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(self.client_address[0].encode() + b'\\n')
+HTTPServer(('0.0.0.0', 8080), Observer).serve_forever()
+"""
+
+CLIENT = """\
+set -eu
+mkdir /tmp/avp-etc
+cp /etc/hosts /tmp/avp-etc/hosts
+printf '%s\\n' 'hosts: files dns' > /tmp/avp-etc/nsswitch.conf
+printf '%s\\n' 'nameserver 192.0.2.1' > /tmp/avp-etc/resolv.conf
+mount --bind /tmp/avp-etc /etc
+/avp-client -config /profile/client.json >/tmp/avp-client.log 2>&1 &
+client=$!
+trap 'kill -TERM "$client" 2>/dev/null || true; wait "$client" || true' EXIT
+for step in $(seq 1 100); do
+    if grep -q 'AdaptiveVPN tunnel active' /tmp/avp-client.log; then break; fi
+    if ! kill -0 "$client"; then cat /tmp/avp-client.log >&2; exit 1; fi
+    sleep .1
+done
+grep -q 'AdaptiveVPN tunnel active' /tmp/avp-client.log || { cat /tmp/avp-client.log >&2; exit 1; }
+curl --noproxy '*' --max-time 10 -fsS "http://$1:8080/"
+kill -TERM "$client"
+wait "$client"
+trap - EXIT
+grep -qx 'nameserver 192.0.2.1' /etc/resolv.conf
+"""
+
+
+def run(*args, timeout=60, **kwargs):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, **kwargs)
+    if result.returncode:
+        raise RuntimeError(f"{args[:4]} returned {result.returncode}\n{result.stdout}\n{result.stderr}")
+    return result.stdout
+
+
+def wait_tcp(host, port):
+    for _ in range(50):
+        try:
+            with socket.create_connection((host, port), 0.3):
+                return
+        except OSError:
+            time.sleep(0.2)
+    raise RuntimeError(f"test service at {host}:{port} did not start")
+
+
+def snapshot(profile):
+    return {name: (profile / name).read_bytes() for name in PROFILE_FILES}
+
+
+def check_traffic(network, work, profile):
+    result = run("docker", "run", "--rm", "--privileged", "--network", network,
+                 "--mount", f"type=bind,source={work / 'avp-client'},target=/avp-client,readonly",
+                 "--mount", f"type=bind,source={profile},target=/profile,readonly", FIXTURE,
+                 "unshare", "--mount", "--propagation", "private", "sh", "-c", CLIENT, "test", OUTSIDE_IP)
+    assert result.strip() == VPS_IP, result
+
+
+def exercise(image, work):
+    suffix = uuid.uuid4().hex[:10]
+    network, registry, vps, observer = (f"avp-pass5-{role}-{suffix}" for role in ("net", "registry", "vps", "observer"))
+    producer = "adaptivevpn/avp-server:0.1.0"
+    identity = work / "fixture-ssh"
+    profile = work / "profile"
+    run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", identity)
+    run("go", "build", "-o", str(work) + "/", "./cmd/avp-admin", "./cmd/avp-client", cwd=ROOT, timeout=180)
+
+    with ExitStack() as stack:
+        run("docker", "network", "create", "--subnet", SUBNET, network)
+        stack.callback(run, "docker", "network", "rm", network)
+        run("docker", "run", "-d", "--name", registry, "--network", network, "--ip", REGISTRY_IP,
+            "-p", "127.0.0.1::5000", "registry:3")
+        stack.callback(run, "docker", "rm", "-f", registry)
+        registry_address = run("docker", "port", registry, "5000/tcp").strip()
+        wait_tcp("127.0.0.1", int(registry_address.rsplit(":", 1)[1]))
+        published = registry_address + "/" + producer
+        run("docker", "tag", image, published)
+        stack.callback(run, "docker", "image", "rm", published)
+        run("docker", "push", published, timeout=180)
+
+        run("docker", "run", "-d", "--name", observer, "--network", network, "--ip", OUTSIDE_IP, FIXTURE,
+            "python3", "-u", "-c", OBSERVER)
+        stack.callback(run, "docker", "rm", "-f", observer)
+        wait_tcp(OUTSIDE_IP, 8080)
+        run("docker", "run", "-d", "--name", vps, "--privileged", "--network", network, "--ip", VPS_IP,
+            FIXTURE, "sleep", "infinity")
+        stack.callback(run, "docker", "rm", "-f", vps)
+
+        run("docker", "exec", "-i", vps, "sh", "-ec", """
+            if command -v docker; then exit 1; fi
+            mkdir -p /run/sshd /etc/docker
+            useradd -m -s /bin/sh avp-test
+            passwd -d avp-test >/dev/null
+            printf '%s\\n' 'avp-test ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/avp-test
+            chmod 0440 /etc/sudoers.d/avp-test
+            install -d -m 0700 -o avp-test -g avp-test /home/avp-test/.ssh
+            cat >/home/avp-test/.ssh/authorized_keys
+            chown avp-test:avp-test /home/avp-test/.ssh/authorized_keys
+            chmod 0600 /home/avp-test/.ssh/authorized_keys
+            ssh-keygen -q -t ed25519 -N '' -f /run/avp-host-key
+        """, input=identity.with_suffix(".pub").read_text())
+        run("docker", "exec", "-i", vps, "tee", "/etc/docker/daemon.json",
+            input=json.dumps({"storage-driver": "vfs", "insecure-registries": [REGISTRY_IP + ":5000"]}))
+        run("docker", "exec", "-d", vps, "/usr/sbin/sshd", "-D", "-h", "/run/avp-host-key",
+            "-o", "PasswordAuthentication=no", "-o", "UsePAM=no")
+        wait_tcp(VPS_IP, 22)
+        known_hosts = work / "known_hosts"
+        host_pub = run("docker", "exec", vps, "cat", "/run/avp-host-key.pub").split()[:2]
+        known_hosts.write_text(f"{VPS_IP} {' '.join(host_pub)}\n")
+
+        remote_image = REGISTRY_IP + ":5000/" + producer
+        args = [work / "avp-admin", "setup", "-batch", "-identity", identity, "-known-hosts", known_hosts,
+                "-image", remote_image, "-port", VPN_PORT, "-output", profile, f"avp-test@{VPS_IP}"]
+        print("Testing SSH bootstrap on Debian without Docker packages", flush=True)
+        run(*args, timeout=600)
+        state = snapshot(profile)
+        assert (profile / "device.key").stat().st_mode & 0o077 == 0
+        check_traffic(network, work, profile)
+        print("Traffic passed through the SSH-deployed container", flush=True)
+
+        interactive = [arg for arg in args if arg != "-batch"]
+        run(*interactive, input="", timeout=100)
+        assert snapshot(profile) == state, "rerunning setup changed the owner profile"
+        compose = ["docker", "exec", vps, "docker", "compose", "--project-directory", STATE,
+                   "--env-file", f"{STATE}/.env", "-f", f"{STATE}/compose.yaml"]
+        first = run(*compose, "ps", "-q").strip()
+        run(*compose, "up", "-d", "--force-recreate", "--wait", timeout=70)
+        second = run(*compose, "ps", "-q").strip()
+        assert first and second and first != second
+        check_traffic(network, work, profile)
+        assert snapshot(profile) == state
+        print("Repeat installation, container recreation and the original VPN profile passed", flush=True)
+
+
+def main():
+    if not __debug__:
+        raise SystemExit("tests require Python assertions")
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: python3 tests/integration/deployment.py LOCAL_SERVER_IMAGE")
+    run("docker", "build", "-t", FIXTURE, "-", input=FIXTURE_DOCKERFILE, timeout=600)
+    with tempfile.TemporaryDirectory(prefix="avp-deployment-") as tmp:
+        exercise(sys.argv[1], Path(tmp))
+
+
+if __name__ == "__main__":
+    main()
