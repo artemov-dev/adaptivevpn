@@ -1,0 +1,70 @@
+name: Release server image
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Run tests
+        run: go test ./...
+      - name: Set up ARM64 emulation
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Publish both server architectures
+        id: image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/avp-server"
+          version="${GITHUB_REF_NAME#v}"
+          metadata="$RUNNER_TEMP/avp-image.json"
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            --tag "$image:$version" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --metadata-file "$metadata" --push .
+          digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
+          printf 'reference=%s@%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Server image: `%s@%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build Linux commands with the pinned server image
+        env:
+          AVP_RELEASE_IMAGE: ${{ steps.image.outputs.reference }}
+          CGO_ENABLED: '0'
+          GOOS: linux
+        run: |
+          mkdir dist
+          for arch in amd64 arm64; do
+            export GOARCH="$arch"
+            bundle="$RUNNER_TEMP/avp-$arch"
+            mkdir "$bundle"
+            go build -trimpath -ldflags "-X main.releaseImage=$AVP_RELEASE_IMAGE" -o "$bundle/avp-admin" ./cmd/avp-admin
+            go build -trimpath -o "$bundle/avp-client" ./cmd/avp-client
+            tar -czf "dist/avp-linux-$arch.tar.gz" -C "$bundle" avp-admin avp-client
+          done
+      - name: Upload Linux bundles
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adaptivevpn-${{ github.ref_name }}-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error

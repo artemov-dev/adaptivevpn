@@ -4,11 +4,18 @@
 
 ## Запуск с компьютера владельца
 
-Соберите команды в каталоге проекта и укажите адрес опубликованного в GHCR образа и SSH-адрес VPS. Замените `your-account` на имя владельца пакета в GitHub. Публикация первого образа запланирована на приёмку `0.1.0`.
+В выпуске GitHub Actions скачайте архив `avp-linux-amd64.tar.gz` или `avp-linux-arm64.tar.gz` и распакуйте его. `avp-admin` из архива использует адрес и digest своего серверного образа в GHCR.
+
+```sh
+./avp-admin setup admin@vpn.example.org
+sudo ./avp-client -config ./avp-profile/client.json
+```
+
+При сборке из исходников укажите адрес образа вручную.
 
 ```sh
 go build -o ./bin/ ./cmd/avp-admin ./cmd/avp-client
-./bin/avp-admin setup -image ghcr.io/your-account/avp-server:0.1.0 admin@vpn.example.org
+./bin/avp-admin setup -image ghcr.io/artemov-dev/avp-server:0.1.0 admin@vpn.example.org
 ```
 
 Можно использовать SSH-алиас из `~/.ssh/config`. Утилита использует системный OpenSSH. При первом соединении сверяйте отпечаток ключа хоста с отпечатком в панели VPS или консоли провайдера. Опция `-identity` задаёт путь к локальному SSH-ключу. `-ssh-port` переопределяет SSH-порт отдельно от `-port`. При автоматизации `-batch` требует заранее проверенный ключ хоста и беспарольный вход с настроенным `sudo` без пароля либо пользователя `root`. [OpenSSH](https://man.openbsd.org/ssh.1)
@@ -25,18 +32,18 @@ sudo ./bin/avp-client -config ./avp-profile/client.json
 
 ## Сборка и публикация серверного образа
 
-GHCR — единственный источник релизного образа. Публикуйте `linux/amd64` и `linux/arm64` под одним тегом версии. Сборщик использует нативный узел или эмуляцию для команд установки пакетов. После публикации проверьте скачивание публичного пакета без `docker login` и используйте в установщике digest опубликованного образа. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Мультиплатформенные сборки Docker](https://docs.docker.com/build/building/multi-platform/)
+GHCR — единственный источник релизного образа. Отправка тега вида `v0.1.0` запускает автоматический выпуск. GitHub Actions выполняет тесты, публикует `linux/amd64` и `linux/arm64` под одним тегом версии и собирает Linux-команды с digest этого образа. Архивы команд доступны в артефакте `adaptivevpn-v0.1.0-linux` на странице запуска workflow. GitHub создаёт первый пакет приватным. Для установки без `docker login` задайте пакету публичную видимость и проверьте анонимное скачивание. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Мультиплатформенные сборки Docker](https://docs.docker.com/build/building/multi-platform/)
 
 ```sh
 docker buildx build --platform linux/amd64,linux/arm64 \
-  -t ghcr.io/your-account/avp-server:0.1.0 --push .
+  -t ghcr.io/artemov-dev/avp-server:0.1.0 --push .
 ```
 
 Готовый мультиархитектурный архив `artifacts/avp-server-0.1.0.oci.tar` можно загрузить в тот же реестр через Skopeo. [Skopeo copy](https://github.com/podman-container-tools/skopeo/blob/main/docs/skopeo-copy.1.md)
 
 ```sh
 skopeo copy --all oci-archive:artifacts/avp-server-0.1.0.oci.tar \
-  docker://ghcr.io/your-account/avp-server:0.1.0
+  docker://ghcr.io/artemov-dev/avp-server:0.1.0
 ```
 
 ## Конфигурация и перезапуск
