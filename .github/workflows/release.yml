@@ -43,6 +43,7 @@ jobs:
             --tag "$image:$version" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$version" \
             --metadata-file "$metadata" --push .
           digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
           printf 'reference=%s@%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"

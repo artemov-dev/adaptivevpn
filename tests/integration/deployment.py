@@ -184,6 +184,38 @@ def exercise(image, work):
         assert snapshot(profile) == state
         print("SSH status, logs, stop, start and restart passed with the original profile", flush=True)
 
+        versioned_image = published.rsplit(":", 1)[0] + ":0.1.1"
+        dockerfile = f"FROM {image}\nLABEL org.opencontainers.image.version=0.1.1\n"
+        run("docker", "build", "-t", versioned_image, "-", input=dockerfile, timeout=100)
+        stack.callback(run, "docker", "image", "rm", versioned_image)
+        run("docker", "push", versioned_image, timeout=180)
+
+        assert "AdaptiveVPN server version: 0.1.0" in manage("status")
+        assert "AdaptiveVPN updated to 0.1.1" in manage("update", "-version", "0.1.1")
+        assert "AdaptiveVPN server version: 0.1.1" in manage("status")
+        updated_env = run("docker", "exec", vps, "cat", f"{STATE}/.env")
+        assert f"AVP_PORT={VPN_PORT}\n" in updated_env
+        assert "AVP_IMAGE=" + remote_image.rsplit(":", 1)[0] + "@sha256:" in updated_env
+        check_traffic(network, work, profile)
+
+        # Older installations may still use the tag, even after it was moved.
+        installed_repository = remote_image.rsplit(":", 1)[0]
+        run("docker", "exec", "-i", vps, "tee", f"{STATE}/.env",
+            input=f"AVP_IMAGE={installed_repository}:0.1.1\nAVP_PORT={VPN_PORT}\n")
+        bad_dockerfile = dockerfile + 'ENTRYPOINT ["/bin/false"]\n'
+        run("docker", "build", "-t", versioned_image, "-", input=bad_dockerfile, timeout=100)
+        run("docker", "push", versioned_image, timeout=180)
+
+        failed = subprocess.run([work / "avp-admin", "update", *ssh_args, "-version", "0.1.1", target],
+                                capture_output=True, text=True, timeout=100)
+        assert failed.returncode == 1 and "restoring the previous server image" in failed.stderr, failed.stderr
+        assert run("docker", "exec", vps, "cat", f"{STATE}/.env") == updated_env
+        status = manage("status")
+        assert "AdaptiveVPN server version: 0.1.1" in status and "healthy" in status
+        check_traffic(network, work, profile)
+        assert snapshot(profile) == state
+        print("SSH upgrade, version reporting, rollback and the original VPN profile passed", flush=True)
+
 
 def main():
     if not __debug__:
