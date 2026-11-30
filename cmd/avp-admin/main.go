@@ -11,14 +11,17 @@ import (
 	"adaptivevpn/internal/setup"
 )
 
+// The release workflow sets the default to the immutable GHCR image reference.
+var releaseImage string
+
 func main() {
 	if len(os.Args) < 2 || os.Args[1] != "setup" {
-		fmt.Fprintln(os.Stderr, "Usage: avp-admin setup -image registry/avp-server:version [options] [user@]host")
+		fmt.Fprintln(os.Stderr, "Usage: avp-admin setup [options] [user@]host")
 		os.Exit(2)
 	}
 	flags := flag.NewFlagSet("avp-admin setup", flag.ExitOnError)
 	var opts setup.Options
-	flags.StringVar(&opts.Image, "image", "", "released Docker image with an explicit tag or digest")
+	flags.StringVar(&opts.Image, "image", releaseImage, "Docker image with an explicit tag or digest")
 	flags.StringVar(&opts.VPNHost, "vpn-host", "", "public IPv4 address or name, defaults to the SSH HostName")
 	flags.IntVar(&opts.VPNPort, "port", 443, "public UDP port for the VPN")
 	flags.IntVar(&opts.SSHPort, "ssh-port", 0, "SSH port override")
@@ -28,8 +31,12 @@ func main() {
 	flags.StringVar(&opts.DNS, "dns", "9.9.9.9", "IPv4 DNS server inside the tunnel")
 	flags.BoolVar(&opts.Batch, "batch", false, "disable SSH prompts and use passwordless sudo")
 	_ = flags.Parse(os.Args[2:])
-	if flags.NArg() != 1 || opts.Image == "" {
+	if flags.NArg() != 1 {
 		flags.Usage()
+		os.Exit(2)
+	}
+	if opts.Image == "" {
+		fmt.Fprintln(os.Stderr, "avp-admin: specify -image when building from source")
 		os.Exit(2)
 	}
 	opts.Destination = flags.Arg(0)
