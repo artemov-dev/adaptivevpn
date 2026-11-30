@@ -15,7 +15,7 @@ sudo ./avp-client -config ./avp-profile/client.json
 
 ```sh
 go build -o ./bin/ ./cmd/avp-admin ./cmd/avp-client
-./bin/avp-admin setup -image ghcr.io/artemov-dev/avp-server:0.1.1 admin@vpn.example.org
+./bin/avp-admin setup -image ghcr.io/artemov-dev/avp-server:0.1.2 admin@vpn.example.org
 ```
 
 Можно использовать SSH-алиас из `~/.ssh/config`. Утилита использует системный OpenSSH. При первом соединении сверяйте отпечаток ключа хоста с отпечатком в панели VPS или консоли провайдера. Опция `-identity` задаёт путь к локальному SSH-ключу. `-ssh-port` переопределяет SSH-порт отдельно от `-port`. При автоматизации `-batch` требует заранее проверенный ключ хоста и беспарольный вход с настроенным `sudo` без пароля либо пользователя `root`. [OpenSSH](https://man.openbsd.org/ssh.1)
@@ -57,7 +57,7 @@ skopeo copy --all oci-archive:artifacts/avp-server-0.1.0.oci.tar \
 ```sh
 ./bin/avp-admin status avp-vps
 ./bin/avp-admin logs avp-vps
-./bin/avp-admin update -version 0.1.1 avp-vps
+./bin/avp-admin update -version 0.1.2 avp-vps
 ./bin/avp-admin restart avp-vps
 ./bin/avp-admin stop avp-vps
 ./bin/avp-admin start avp-vps
