@@ -1,0 +1,63 @@
+# Установка AdaptiveVPN на VPS
+
+`avp-admin setup` запускается на компьютере владельца. На VPS нужны Debian или Ubuntu, архитектура AMD64 или ARM64, `/dev/net/tun`, публичный IPv4 и SSH-доступ с правами `root` или `sudo`. Для релизной установки серверу нужен сетевой доступ к репозиториям пакетов и GitHub Container Registry (`ghcr.io`). В файрволе провайдера откройте входящий `443/UDP` или порт, указанный через `-port`. [Docker на Debian](https://docs.docker.com/engine/install/debian/) · [Docker на Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
+
+## Запуск с компьютера владельца
+
+Соберите команды в каталоге проекта и укажите адрес опубликованного в GHCR образа и SSH-адрес VPS. Замените `your-account` на имя владельца пакета в GitHub. Публикация первого образа запланирована на приёмку `0.1.0`.
+
+```sh
+go build -o ./bin/ ./cmd/avp-admin ./cmd/avp-client
+./bin/avp-admin setup -image ghcr.io/your-account/avp-server:0.1.0 admin@vpn.example.org
+```
+
+Можно использовать SSH-алиас из `~/.ssh/config`. Утилита использует системный OpenSSH. При первом соединении сверяйте отпечаток ключа хоста с отпечатком в панели VPS или консоли провайдера. Опция `-identity` задаёт путь к локальному SSH-ключу. `-ssh-port` переопределяет SSH-порт отдельно от `-port`. При автоматизации `-batch` требует заранее проверенный ключ хоста и беспарольный вход с настроенным `sudo` без пароля либо пользователя `root`. [OpenSSH](https://man.openbsd.org/ssh.1)
+
+Утилита устанавливает Docker Engine и Compose при необходимости, загружает указанную версию образа, запускает контейнер и проверяет VPN-рукопожатие с компьютера владельца. Если адрес VPN отличается от SSH `HostName`, задайте `-vpn-host`. По умолчанию профиль использует IPv4 DNS `9.9.9.9`. Укажите другой доступный через VPS IPv4-резолвер через `-dns`.
+
+Профиль создаётся в `./avp-profile`. При необходимости задайте свой каталог через `-output`. Ключ устройства создаётся локально. По SSH на VPS передаётся запрос на сертификат, а в ответ возвращаются публичные сертификаты. Для подключения на Linux выполните следующую команду.
+
+```sh
+sudo ./bin/avp-client -config ./avp-profile/client.json
+```
+
+Если проверка рукопожатия не прошла после установки, проверьте указанный UDP-порт в панели провайдера и повторите ту же команду настройки. Профиль сохраняется локально перед проверкой доступности.
+
+## Сборка и публикация серверного образа
+
+GHCR — единственный источник релизного образа. Публикуйте `linux/amd64` и `linux/arm64` под одним тегом версии. Сборщик использует нативный узел или эмуляцию для команд установки пакетов. После публикации проверьте скачивание публичного пакета без `docker login` и используйте в установщике digest опубликованного образа. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Мультиплатформенные сборки Docker](https://docs.docker.com/build/building/multi-platform/)
+
+```sh
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t ghcr.io/your-account/avp-server:0.1.0 --push .
+```
+
+Готовый мультиархитектурный архив `artifacts/avp-server-0.1.0.oci.tar` можно загрузить в тот же реестр через Skopeo. [Skopeo copy](https://github.com/podman-container-tools/skopeo/blob/main/docs/skopeo-copy.1.md)
+
+```sh
+skopeo copy --all oci-archive:artifacts/avp-server-0.1.0.oci.tar \
+  docker://ghcr.io/your-account/avp-server:0.1.0
+```
+
+## Конфигурация и перезапуск
+
+На VPS установка хранится в `/var/lib/adaptivevpn`. В контейнер только для чтения монтируется `data/server`. Закрытые ключи центров сертификации хранятся в `data/pki` на VPS. Сохраните резервную копию каталога установки и локального каталога профиля. Сертификаты сервера и владельца выдаются на 365 дней.
+
+Повторный запуск `avp-admin setup` с тем же каталогом профиля и тем же адресом и портом VPN сохраняет ключи и действующих клиентов. Состояние сервера остаётся в `data` при пересоздании контейнера. Для диагностики и перезапуска используйте Compose из каталога установки в привилегированной SSH-сессии.
+
+```sh
+cd /var/lib/adaptivevpn
+docker compose logs --tail 80 avp-server
+docker compose up -d --wait
+```
+
+Compose публикует один UDP-порт. Сервер получает доступ к `/dev/net/tun` и привилегию `NET_ADMIN`, а IPv4 forwarding применяется в сетевом пространстве контейнера. [Сервисы Docker Compose](https://docs.docker.com/reference/compose-file/services/)
+
+## Локальная проверка установки
+
+Этот сценарий создаёт временный Debian-хост с OpenSSH, отдельный Docker daemon и локальный реестр. Для запуска нужны Go, Python 3.10+, OpenSSH и Linux-хост Docker с поддержкой привилегированных тестовых контейнеров. Сценарий проверяет установку на хост без Docker, выход HTTP-трафика через туннель, повторную установку и подключение с тем же профилем после пересоздания контейнера.
+
+```sh
+docker buildx build --platform linux/amd64 --load -t adaptivevpn/avp-server:0.1.0 .
+python3 tests/integration/deployment.py adaptivevpn/avp-server:0.1.0
+```
