@@ -20,7 +20,7 @@ import (
 
 const (
 	TunnelPath = "/avp/v1/connect-ip"
-	defaultMTU = 1150
+	DefaultMTU = 1150
 )
 
 type Client struct {
@@ -55,10 +55,10 @@ func LoadClient(path string) (Client, error) {
 		return Client{}, err
 	}
 	if raw.MTU == 0 {
-		raw.MTU = defaultMTU
+		raw.MTU = DefaultMTU
 	}
-	if raw.MTU < 576 || raw.MTU > defaultMTU {
-		return Client{}, fmt.Errorf("mtu must be between 576 and %d", defaultMTU)
+	if raw.MTU < 576 || raw.MTU > DefaultMTU {
+		return Client{}, fmt.Errorf("mtu must be between 576 and %d", DefaultMTU)
 	}
 	for _, addr := range raw.IPv4DNSServers {
 		if !IsTunnelIPv4(addr) {

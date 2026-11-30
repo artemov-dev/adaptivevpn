@@ -18,12 +18,12 @@ import (
 	"github.com/yosida95/uritemplate/v3"
 )
 
-func Serve(ctx context.Context, socket net.PacketConn, profile config.Server) error {
+func Serve(ctx context.Context, socket net.PacketConn, profile config.Server, forward func(context.Context, *Session)) error {
 	endpoint, err := uritemplate.New(profile.Endpoint.String())
 	if err != nil {
 		return errors.New("invalid CONNECT-IP endpoint")
 	}
-	handler := &serverHandler{endpoint: endpoint, devices: profile.Devices}
+	handler := &serverHandler{endpoint: endpoint, devices: profile.Devices, forward: forward}
 	server := &http3.Server{
 		TLSConfig: profile.TLS,
 		QUICConfig: &quic.Config{
@@ -55,6 +55,7 @@ type serverHandler struct {
 	endpoint *uritemplate.Template
 	devices  map[[sha256.Size]byte]netip.Addr
 	active   sync.Map
+	forward  func(context.Context, *Session)
 }
 
 func (s *serverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -93,12 +94,17 @@ func (s *serverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer conn.Close()
-	if err := conn.AssignAddresses([]netip.Prefix{netip.PrefixFrom(ip, 32)}); err != nil {
+	session := &Session{Address: netip.PrefixFrom(ip, 32), conn: conn}
+	defer session.Close()
+	if err := conn.AssignAddresses([]netip.Prefix{session.Address}); err != nil {
 		return
 	}
 	if err := conn.AdvertiseRoute([]masque.IPRoute{defaultRoute}); err != nil {
 		return
 	}
-	_ = waitForPeer(r.Context(), conn)
+	if s.forward == nil {
+		_ = session.Wait(r.Context())
+		return
+	}
+	s.forward(r.Context(), session)
 }

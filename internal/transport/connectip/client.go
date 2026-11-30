@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,14 +19,7 @@ import (
 	"github.com/yosida95/uritemplate/v3"
 )
 
-type Session struct {
-	Address netip.Prefix
-
-	conn *masque.Conn
-	quic *quic.Conn
-}
-
-func Dial(ctx context.Context, profile config.Client) (*Session, error) {
+func Dial(ctx context.Context, profile config.Client, socket net.PacketConn) (*Session, error) {
 	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	endpoint, err := uritemplate.New(profile.Endpoint.String())
@@ -51,20 +45,33 @@ func Dial(ctx context.Context, profile config.Client) (*Session, error) {
 			break
 		}
 	}
-	addr := net.JoinHostPort(ip.String(), port)
+	if socket != nil && !ip.Is4() {
+		return nil, errors.New("the IPv4 tunnel requires an IPv4 address for the VPN server")
+	}
+	portNumber, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || portNumber == 0 {
+		return nil, errors.New("invalid VPN server port")
+	}
+	remote := netip.AddrPortFrom(ip, uint16(portNumber))
 	tlsConfig := profile.TLS.Clone()
 	tlsConfig.NextProtos = []string{http3.NextProtoH3}
-	qconn, err := quic.DialAddr(setup, addr, tlsConfig, &quic.Config{
+	quicConfig := &quic.Config{
 		EnableDatagrams: true,
 		MaxIdleTimeout:  45 * time.Second,
 		KeepAlivePeriod: 15 * time.Second,
-	})
+	}
+	var qconn *quic.Conn
+	if socket == nil {
+		qconn, err = quic.DialAddr(setup, remote.String(), tlsConfig, quicConfig)
+	} else {
+		qconn, err = quic.Dial(setup, socket, net.UDPAddrFromAddrPort(remote), tlsConfig, quicConfig)
+	}
 	if err != nil {
 		return nil, setupError(setup, nil, err)
 	}
 	stop := context.AfterFunc(setup, func() { closeQUIC(qconn) })
 	defer stop()
-	session := &Session{quic: qconn}
+	session := &Session{quic: qconn, Remote: remote}
 	var ready bool
 	defer func() {
 		if !ready {
@@ -111,29 +118,6 @@ func Dial(ctx context.Context, profile config.Client) (*Session, error) {
 	session.Address = assigned[0].IPPrefix
 	ready = true
 	return session, nil
-}
-
-func (s *Session) Wait(ctx context.Context) error {
-	err := waitForPeer(ctx, s.conn)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	var closed *masque.CloseError
-	if errors.As(err, &closed) && closed.Unwrap() == nil {
-		return nil
-	}
-	return errors.New("CONNECT-IP session interrupted")
-}
-
-func (s *Session) Close() {
-	if s.conn != nil {
-		_ = s.conn.Close()
-	}
-	closeQUIC(s.quic)
-}
-
-func closeQUIC(conn *quic.Conn) {
-	_ = conn.CloseWithError(quic.ApplicationErrorCode(http3.ErrCodeNoError), "")
 }
 
 func setupError(ctx context.Context, resp *http.Response, err error) error {
