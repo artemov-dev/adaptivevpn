@@ -21,6 +21,7 @@ import (
 )
 
 func main() {
+	linuxnet.HandleWorker()
 	path := flag.String("config", "", "path to the client JSON profile")
 	sessionOnly := flag.Bool("session-only", false, "test CONNECT-IP without configuring the network")
 	flag.Parse()
@@ -60,11 +61,16 @@ func run(ctx context.Context, path string, sessionOnly bool) error {
 	if sessionOnly {
 		fmt.Printf("CONNECT-IP session established, IPv4 %s\n", session.Address)
 		err = session.Wait(ctx)
+		if closeErr := session.Close(); closeErr != nil && ctx.Err() == nil {
+			err = closeErr
+		}
 	} else {
 		network, err := linuxnet.ActivateClient(profile, session.Address, session.Remote)
 		if err != nil {
 			return err
 		}
+		ctx, cancel := network.Context(ctx)
+		defer cancel()
 		fmt.Printf("AdaptiveVPN tunnel active, IPv4 %s\n", session.Address)
 		if err := tunnel.RunClient(ctx, network, session); err != nil {
 			return err

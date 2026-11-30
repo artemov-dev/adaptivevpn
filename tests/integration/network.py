@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 
 SCRIPT = Path(__file__).resolve()
@@ -48,6 +49,8 @@ def credentials(work):
                   client_key_file="client.key", ipv4_dns_servers=[OUTSIDE])
     for role, profile in (("server", server), ("client", client)):
         (work / f"{role}.json").write_text(json.dumps(profile))
+    (work / "wrong-ca.json").write_text(json.dumps(dict(client, server_ca_file="client-ca.pem")))
+    (work / "small-client.json").write_text(json.dumps(dict(client, mtu=900)))
 
 
 @contextmanager
@@ -97,6 +100,41 @@ def assert_restored(client, snapshot, resolver):
     assert connect_ipv6(client), "ordinary IPv6 did not return after disconnect"
 
 
+def check_http(client, host=TEST_NAME):
+    body = run(*enter(client, "curl", "--noproxy", "*", "--max-time", "15", "-fsS",
+                     f"http://{host}:8080/", mounts=True))
+    assert body == NAT_ADDRESS + "\n" + "x" * 16384
+
+
+def assert_http_blocked(client):
+    blocked = subprocess.run(enter(client, "curl", "--noproxy", "*", "--max-time", "1", "-fsS",
+                                   f"http://{OUTSIDE}:8080/"), capture_output=True, timeout=4)
+    assert blocked.returncode == 28, (blocked.returncode, blocked.stderr)
+
+
+@contextmanager
+def netem(client, server, *parameters):
+    with ExitStack() as stack:
+        for anchor, device in ((client, "vclient"), (server, "vserver")):
+            run(*enter(anchor, "tc", "qdisc", "add", "dev", device, "root", "netem", *parameters))
+            stack.callback(run, *enter(anchor, "tc", "qdisc", "del", "dev", device, "root"))
+        yield
+
+
+def stop(child, kill=False):
+    child.kill() if kill else child.terminate()
+    out, _ = child.communicate(timeout=10)
+    assert child.returncode == (-9 if kill else 0), out
+
+
+def set_path_mtu(client, server, mtu):
+    run(*enter(client, "ip", "link", "set", "vclient", "mtu", str(mtu)))
+    run(*enter(server, "ip", "link", "set", "vserver", "mtu", str(mtu)))
+    if mtu == 1280:
+        run(*enter(client, "ip", "-6", "addr", "replace", "2001:db8:1::2/64", "dev", "vclient", "nodad"))
+        run(*enter(server, "ip", "-6", "addr", "replace", "2001:db8:1::1/64", "dev", "vserver", "nodad"))
+
+
 def exercise(work, original_net, original_mount):
     if (os.geteuid() != 0 or os.stat("/proc/self/ns/net").st_ino == original_net
             or os.stat("/proc/self/ns/mnt").st_ino == original_mount):
@@ -136,19 +174,27 @@ def exercise(work, original_net, original_mount):
         stack.enter_context(process(*enter(outside, PYTHON, SCRIPT, "outside"), ready="probe ready"))
         assert connect_ipv6(client), "the IPv6 control connection must succeed before enabling the tunnel"
 
-        with process(*enter(server, work / "avp-server", "-config", work / "server.json"), ready="AdaptiveVPN listening") as avp_server:
-            client_cmd = enter(client, work / "avp-client", "-config", work / "client.json", mounts=True)
+        server_cmd = enter(server, work / "avp-server", "-config", work / "server.json")
+        client_args = enter(client, work / "avp-client", "-config", mounts=True)
+        client_cmd = [*client_args, work / "client.json"]
+        with process(*server_cmd, ready="AdaptiveVPN listening") as avp_server:
+            rejected = subprocess.run([*client_args, work / "wrong-ca.json"], capture_output=True, text=True, timeout=12)
+            assert rejected.returncode == 1 and "server certificate verification failed" in rejected.stderr, rejected.stderr
+            assert_restored(client, before_client, resolver)
             with process(*client_cmd, ready="AdaptiveVPN tunnel active") as avp_client:
                 assert not connect_ipv6(client), "IPv6 bypassed the active tunnel"
                 assert resolver.read_text() == f"nameserver {OUTSIDE}\n"
                 assert run(*enter(client, "getent", "ahostsv4", TEST_NAME, mounts=True)).split()[0] == OUTSIDE
-                body = run(*enter(client, "curl", "--noproxy", "*", "--max-time", "5", "-fsS",
-                                  f"http://{TEST_NAME}:8080/", mounts=True))
-                assert body == NAT_ADDRESS + "\n" + "x" * 16384
-                run(*enter(client, PYTHON, SCRIPT, "udp"))
-                avp_client.terminate()
-                out, _ = avp_client.communicate(timeout=8)
-                assert avp_client.returncode == 0, out
+                check_http(client)
+                run(*enter(client, PYTHON, SCRIPT, "udp", "1122", "1"))
+                with netem(client, server, "delay", "35ms", "10ms", "loss", "5%"):
+                    check_http(client, OUTSIDE)
+                    run(*enter(client, PYTHON, SCRIPT, "udp", "1122", "12"))
+                with netem(client, server, "loss", "100%"):
+                    assert_http_blocked(client)
+                    assert avp_client.poll() is None
+                check_http(client, OUTSIDE)
+                stop(avp_client)
             assert_restored(client, before_client, resolver)
 
             resolver.unlink()
@@ -159,14 +205,48 @@ def exercise(work, original_net, original_mount):
             resolver.rmdir()
             resolver.symlink_to("original-resolver")
 
+            set_path_mtu(client, server, 1228)
+            with process(*client_args, work / "small-client.json", ready="AdaptiveVPN tunnel active") as avp_client:
+                tun = run(*enter(client, "ip", "-j", "link", "show", "dev", "avpc0"))
+                assert json.loads(tun)[0]["mtu"] == 900
+                check_http(client, OUTSIDE)
+                run(*enter(client, PYTHON, SCRIPT, "udp", "872", "2"))
+                stop(avp_client)
+
+            set_path_mtu(client, server, 1210)
+            before_mtu_failure = network_snapshot(client)
+            rejected = subprocess.run(client_cmd, capture_output=True, text=True, timeout=12)
+            assert rejected.returncode == 1 and "tunnel active" not in rejected.stdout, (rejected.stdout, rejected.stderr)
+            assert network_snapshot(client) == before_mtu_failure
+            set_path_mtu(client, server, 1280)
+            assert_restored(client, before_client, resolver)
+
             with process(*client_cmd, ready="AdaptiveVPN tunnel active") as avp_client:
-                avp_server.terminate()
-                server_output, _ = avp_server.communicate(timeout=8)
-                assert avp_server.returncode == 0, server_output
-                avp_client.communicate(timeout=8)
+                stop(avp_server)
+                out, _ = avp_client.communicate(timeout=10)
+                assert avp_client.returncode == 0, out
             assert_restored(client, before_client, resolver)
         assert network_snapshot(server) == before_server, "server networking did not return to its original state"
-    print("TCP, UDP, DNS, NAT, IPv6 blocking, and network rollback passed")
+
+        with process(*server_cmd, ready="AdaptiveVPN listening") as avp_server:
+            with process(*client_cmd, ready="AdaptiveVPN tunnel active") as avp_client:
+                stop(avp_client, kill=True)
+            assert_restored(client, before_client, resolver)
+            stop(avp_server, kill=True)
+        assert network_snapshot(server) == before_server, "server firewall survived SIGKILL"
+        print("TCP, UDP, DNS, NAT, IPv6, TLS rejection, netem, MTU, and SIGKILL rollback passed", flush=True)
+
+        with process(*server_cmd, ready="AdaptiveVPN listening"):
+            with process(*client_cmd, ready="AdaptiveVPN tunnel active") as avp_client:
+                check_http(client, OUTSIDE)
+                with netem(client, server, "loss", "100%"):
+                    started = time.monotonic()
+                    assert_http_blocked(client)
+                    out, _ = avp_client.communicate(timeout=75)
+                    print(f"QUIC blackhole timeout after {time.monotonic() - started:.1f}s", flush=True)
+                    assert avp_client.returncode == 1 and "session timed out" in out, out
+            assert_restored(client, before_client, resolver)
+    print("Restart after SIGKILL and rollback after sustained packet loss passed")
 
 
 class HTTPProbe(http.server.BaseHTTPRequestHandler):
@@ -228,12 +308,19 @@ def main():
                 probe.serve_forever()
         case ["outside"]:
             serve_probes()
-        case ["udp"]:
+        case ["udp", size, attempts]:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-                udp.settimeout(4)
-                payload = b"u" * 1122
-                udp.sendto(payload, (OUTSIDE, 8081))
-                assert udp.recv(2048) == payload
+                udp.settimeout(0.5)
+                payload = b"u" * int(size)
+                for _ in range(int(attempts)):
+                    udp.sendto(payload, (OUTSIDE, 8081))
+                    try:
+                        assert udp.recv(2048) == payload
+                        break
+                    except TimeoutError:
+                        pass
+                else:
+                    raise AssertionError("no UDP echo returned through NAT")
         case []:
             with tempfile.TemporaryDirectory(prefix="avp-net-") as tmp:
                 os.umask(0o077)

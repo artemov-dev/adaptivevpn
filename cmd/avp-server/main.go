@@ -21,6 +21,7 @@ import (
 )
 
 func main() {
+	linuxnet.HandleWorker()
 	path := flag.String("config", "", "path to the server JSON configuration")
 	sessionOnly := flag.Bool("session-only", false, "test CONNECT-IP without configuring the network")
 	flag.Parse()
@@ -56,7 +57,7 @@ func run(ctx context.Context, path string, sessionOnly bool) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := network.Context(ctx)
 	defer cancel()
 	router := tunnel.NewRouter(network)
 	dispatch := make(chan error, 1)

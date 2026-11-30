@@ -28,36 +28,24 @@ type route struct {
 	Metric      int    `json:"metric"`
 }
 
-func ActivateClient(profile config.Client, address netip.Prefix, remote netip.AddrPort) (_ *Network, err error) {
-	if len(profile.IPv4DNSServers) == 0 {
-		return nil, errors.New("ipv4_dns_servers must specify at least one resolver for tunnel mode")
-	}
-	if !remote.Addr().Is4() || remote.Addr().IsLoopback() {
-		return nil, errors.New("tunnel mode requires a non-loopback IPv4 VPN endpoint")
-	}
-	if slices.Contains(profile.IPv4DNSServers, remote.Addr()) {
-		return nil, errors.New("the IPv4 DNS resolver must use an address distinct from the VPN endpoint")
-	}
+func ActivateClient(profile config.Client, address netip.Prefix, remote netip.AddrPort) (*Network, error) {
+	return activate(clientTUN, networkSetup{
+		Client: true, Address: address, Remote: remote, DNS: profile.IPv4DNSServers, MTU: profile.MTU,
+	})
+}
+
+func (n *networkChanges) configureClient(setup networkSetup) error {
 	if err := checkClientRouting(); err != nil {
-		return nil, err
+		return err
 	}
-	if err := checkAddressRoute(address.Addr()); err != nil {
-		return nil, err
+	if err := checkAddressRoute(setup.Address.Addr()); err != nil {
+		return err
 	}
-	n, err := openTUN(clientTUN)
-	if err != nil {
-		return nil, err
+	if err := ip("-4", "addr", "add", setup.Address.String(), "dev", clientTUN); err != nil {
+		return err
 	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, n.Close())
-		}
-	}()
-	if err := ip("-4", "addr", "add", address.String(), "dev", clientTUN); err != nil {
-		return nil, err
-	}
-	if err := bringUp(clientTUN, profile.MTU); err != nil {
-		return nil, err
+	if err := bringUp(clientTUN, setup.MTU); err != nil {
+		return err
 	}
 	if err := n.installFirewall("avp_client", fmt.Sprintf(`
 add chain inet avp_client output { type filter hook output priority 50; policy accept; }
@@ -65,63 +53,59 @@ add rule inet avp_client output oifname "lo" accept
 add rule inet avp_client output meta nfproto ipv4 oifname %q accept
 add rule inet avp_client output meta mark %d ip daddr %s udp dport %d accept
 add rule inet avp_client output drop
-`, clientTUN, outerMark, remote.Addr(), remote.Port())); err != nil {
-		return nil, err
+`, clientTUN, outerMark, setup.Remote.Addr(), setup.Remote.Port())); err != nil {
+		return err
 	}
-	if err := ip("-4", "route", "add", "default", "dev", clientTUN, "src", address.Addr().String(), "table", clientTable); err != nil {
-		return nil, err
+	if err := ip("-4", "route", "add", "default", "dev", clientTUN, "src", setup.Address.Addr().String(), "table", clientTable); err != nil {
+		return err
 	}
 	// Keep the endpoint on the original route, including strict reverse-path checks.
-	selector := []string{"priority", clientPriority, "not", "to", remote.Addr().String() + "/32", "table", clientTable}
+	selector := []string{"priority", clientPriority, "not", "to", setup.Remote.Addr().String() + "/32", "table", clientTable}
 	if err := ip(append([]string{"-4", "rule", "add"}, selector...)...); err != nil {
-		return nil, err
+		return err
 	}
 	n.undo = append(n.undo, func() error {
 		return ip(append([]string{"-4", "rule", "del"}, selector...)...)
 	})
-	if err := n.configureDNS(profile.IPv4DNSServers); err != nil {
-		return nil, err
-	}
-	return n, nil
+	return n.configureDNS(setup.DNS)
 }
 
-func ActivateServer(profile config.Server) (_ *Network, err error) {
+func ActivateServer(profile config.Server) (*Network, error) {
+	devices := make([]netip.Addr, 0, len(profile.Devices))
+	for _, address := range profile.Devices {
+		devices = append(devices, address)
+	}
+	return activate(serverTUN, networkSetup{Devices: devices})
+}
+
+func (n *networkChanges) configureServer(setup networkSetup) error {
 	forwarding, err := os.ReadFile("/proc/sys/net/ipv4/ip_forward")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if strings.TrimSpace(string(forwarding)) != "1" {
-		return nil, errors.New("IPv4 forwarding must be enabled in the server network namespace")
+		return errors.New("IPv4 forwarding must be enabled in the server network namespace")
 	}
 	var routes []route
 	if err := ipJSON(&routes, "-4", "route", "show", "default"); err != nil {
-		return nil, err
+		return err
 	}
 	if len(routes) == 0 {
-		return nil, errors.New("the VPN server needs an IPv4 default route with an egress interface")
+		return errors.New("the VPN server needs an IPv4 default route with an egress interface")
 	}
 	egress := slices.MinFunc(routes, func(a, b route) int {
 		return a.Metric - b.Metric
 	}).Device
 	if egress == "" {
-		return nil, errors.New("the IPv4 default route must identify one egress interface")
+		return errors.New("the IPv4 default route must identify one egress interface")
 	}
-	for _, addr := range profile.Devices {
+	for _, addr := range setup.Devices {
 		if err := checkAddressRoute(addr); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	n, err := openTUN(serverTUN)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, n.Close())
-		}
-	}()
 	if err := bringUp(serverTUN, config.DefaultMTU); err != nil {
-		return nil, err
+		return err
 	}
 	// These rules affect only traffic crossing the AVP device. Existing firewall
 	// chains still make their own decisions about this traffic.
@@ -137,14 +121,14 @@ add rule inet avp_server forward meta nfproto ipv4 iifname %q oifname %q ct stat
 add rule inet avp_server forward oifname %q drop
 add rule inet avp_server postrouting meta nfproto ipv4 iifname %q oifname %q masquerade
 `, serverTUN, serverTUN, serverTUN, egress, serverTUN, egress, serverTUN, serverTUN, serverTUN, egress)); err != nil {
-		return nil, err
+		return err
 	}
-	for _, addr := range profile.Devices {
+	for _, addr := range setup.Devices {
 		if err := ip("-4", "route", "add", addr.String()+"/32", "dev", serverTUN); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return n, nil
+	return nil
 }
 
 func checkAddressRoute(addr netip.Addr) error {
@@ -189,7 +173,7 @@ func bringUp(name string, mtu int) error {
 	return ip("link", "set", "dev", name, "mtu", strconv.Itoa(mtu), "up")
 }
 
-func (n *Network) installFirewall(name, rules string) error {
+func (n *networkChanges) installFirewall(name, rules string) error {
 	if _, err := command("create table inet "+name+"\n"+rules, "nft", "-f", "-"); err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package linuxnet
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -18,12 +19,13 @@ const (
 
 type Network struct {
 	*os.File
-	undo     []func() error
+	lock     *os.File
+	worker   *networkWorker
 	once     sync.Once
 	closeErr error
 }
 
-func openTUN(name string) (*Network, error) {
+func openTUN(name string) (*os.File, error) {
 	request, err := unix.NewIfreq(name)
 	if err != nil {
 		return nil, err
@@ -37,17 +39,26 @@ func openTUN(name string) (*Network, error) {
 		_ = unix.Close(fd)
 		return nil, fmt.Errorf("create %s: %w", name, err)
 	}
-	return &Network{File: os.NewFile(uintptr(fd), name)}, nil
+	return os.NewFile(uintptr(fd), name), nil
 }
 
 func (n *Network) Close() error {
 	n.once.Do(func() {
-		for i := len(n.undo) - 1; i >= 0; i-- {
-			n.closeErr = errors.Join(n.closeErr, n.undo[i]())
-		}
-		n.closeErr = errors.Join(n.closeErr, n.File.Close())
+		n.closeErr = errors.Join(n.worker.Close(), n.File.Close(), n.lock.Close())
 	})
 	return n.closeErr
+}
+
+func (n *Network) Context(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	go func() {
+		select {
+		case <-n.worker.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 func OpenOuterSocket() (*net.UDPConn, error) {
