@@ -16,16 +16,12 @@ import (
 )
 
 type Options struct {
-	Destination  string
-	VPNHost      string
-	VPNPort      int
-	SSHPort      int
-	Image        string
-	IdentityFile string
-	KnownHosts   string
-	Output       string
-	DNS          string
-	Batch        bool
+	SSHOptions
+	VPNHost string
+	VPNPort int
+	Image   string
+	Output  string
+	DNS     string
 }
 
 var (
@@ -34,11 +30,11 @@ var (
 )
 
 func Run(ctx context.Context, opts Options, input io.Reader, progress io.Writer) (string, error) {
-	if strings.HasPrefix(opts.Destination, "-") || opts.Destination == "" || strings.ContainsAny(opts.Destination, " \r\n\t\x00") {
-		return "", errors.New("invalid SSH destination")
+	if err := opts.validate(); err != nil {
+		return "", err
 	}
-	if opts.VPNPort < 1 || opts.VPNPort > 65535 || opts.SSHPort < 0 || opts.SSHPort > 65535 {
-		return "", errors.New("invalid SSH or VPN port")
+	if opts.VPNPort < 1 || opts.VPNPort > 65535 {
+		return "", errors.New("invalid VPN port")
 	}
 	if !imagePattern.MatchString(opts.Image) || strings.HasSuffix(opts.Image, ":") || strings.LastIndex(opts.Image, ":") <= strings.LastIndex(opts.Image, "/") {
 		return "", errors.New("specify a Docker image with an explicit version tag or digest")
@@ -49,7 +45,7 @@ func Run(ctx context.Context, opts Options, input io.Reader, progress io.Writer)
 	}
 	host := opts.VPNHost
 	if host == "" {
-		host, err = sshHostName(ctx, opts)
+		host, err = opts.hostName(ctx)
 		if err != nil {
 			return "", err
 		}

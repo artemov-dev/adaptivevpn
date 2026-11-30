@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"sync"
 
@@ -14,7 +13,6 @@ import (
 const (
 	clientTUN = "avpc0"
 	serverTUN = "avps0"
-	outerMark = 0x415650
 )
 
 type Network struct {
@@ -59,24 +57,4 @@ func (n *Network) Context(parent context.Context) (context.Context, context.Canc
 		}
 	}()
 	return ctx, cancel
-}
-
-func OpenOuterSocket() (*net.UDPConn, error) {
-	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
-	if err != nil {
-		return nil, err
-	}
-	raw, err := socket.SyscallConn()
-	if err == nil {
-		var setErr error
-		err = raw.Control(func(fd uintptr) {
-			setErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, outerMark)
-		})
-		err = errors.Join(err, setErr)
-	}
-	if err != nil {
-		_ = socket.Close()
-		return nil, fmt.Errorf("mark the QUIC socket: %w", err)
-	}
-	return socket, nil
 }

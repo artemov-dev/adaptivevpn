@@ -19,12 +19,13 @@ import (
 const workerArgument = "-internal-network-worker"
 
 type networkSetup struct {
-	Client  bool
-	Address netip.Prefix
-	Remote  netip.AddrPort
-	DNS     []netip.Addr
-	MTU     int
-	Devices []netip.Addr
+	Client    bool
+	Address   netip.Prefix
+	Remote    netip.AddrPort
+	OuterPort uint16
+	DNS       []netip.Addr
+	MTU       int
+	Devices   []netip.Addr
 }
 
 func (s networkSetup) validate() error {
@@ -41,6 +42,12 @@ func (s networkSetup) validate() error {
 	}
 	if !s.Remote.Addr().Is4() || s.Remote.Addr().IsLoopback() || s.Remote.Port() == 0 {
 		return errors.New("tunnel mode requires a non-loopback IPv4 VPN endpoint")
+	}
+	if s.OuterPort == 0 {
+		return errors.New("tunnel mode requires a reserved local UDP port")
+	}
+	if s.Address.Addr() == s.Remote.Addr() {
+		return errors.New("the tunnel address must be distinct from the VPN endpoint")
 	}
 	if len(s.DNS) == 0 {
 		return errors.New("ipv4_dns_servers must specify at least one resolver for tunnel mode")

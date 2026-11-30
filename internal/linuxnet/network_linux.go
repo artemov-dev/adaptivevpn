@@ -14,31 +14,35 @@ import (
 	"time"
 
 	"adaptivevpn/internal/config"
+	"golang.org/x/sys/unix"
 )
 
 const (
-	clientTable    = "42421"
-	clientPriority = "1"
+	clientTable      = "42421"
+	localTable       = "255"
+	mainRulePriority = 32766
 )
 
 type route struct {
 	Destination string `json:"dst"`
 	Device      string `json:"dev"`
+	Gateway     string `json:"gateway"`
 	Table       string `json:"table"`
 	Metric      int    `json:"metric"`
 }
 
-func ActivateClient(profile config.Client, address netip.Prefix, remote netip.AddrPort) (*Network, error) {
+func ActivateClient(profile config.Client, address netip.Prefix, remote netip.AddrPort, outerPort uint16) (*Network, error) {
 	return activate(clientTUN, networkSetup{
-		Client: true, Address: address, Remote: remote, DNS: profile.IPv4DNSServers, MTU: profile.MTU,
+		Client: true, Address: address, Remote: remote, OuterPort: outerPort, DNS: profile.IPv4DNSServers, MTU: profile.MTU,
 	})
 }
 
 func (n *networkChanges) configureClient(setup networkSetup) error {
-	if err := checkClientRouting(); err != nil {
+	priority, err := clientRulePriority()
+	if err != nil {
 		return err
 	}
-	if err := checkAddressRoute(setup.Address.Addr()); err != nil {
+	if err := checkAddressRoute(setup.Address.Addr(), true); err != nil {
 		return err
 	}
 	if err := ip("-4", "addr", "add", setup.Address.String(), "dev", clientTUN); err != nil {
@@ -47,26 +51,39 @@ func (n *networkChanges) configureClient(setup networkSetup) error {
 	if err := bringUp(clientTUN, setup.MTU); err != nil {
 		return err
 	}
+	// The transport owns its wildcard-bound UDP port for the lifetime of the
+	// firewall rules. A packet mark can be absent on WSL's mirrored interface.
 	if err := n.installFirewall("avp_client", fmt.Sprintf(`
 add chain inet avp_client output { type filter hook output priority 50; policy accept; }
 add rule inet avp_client output oifname "lo" accept
 add rule inet avp_client output meta nfproto ipv4 oifname %q accept
-add rule inet avp_client output meta mark %d ip daddr %s udp dport %d accept
+add rule inet avp_client output meta skuid %d ip daddr %s udp sport %d udp dport %d accept
 add rule inet avp_client output drop
-`, clientTUN, outerMark, setup.Remote.Addr(), setup.Remote.Port())); err != nil {
+`, clientTUN, os.Geteuid(), setup.Remote.Addr(), setup.OuterPort, setup.Remote.Port())); err != nil {
 		return err
 	}
 	if err := ip("-4", "route", "add", "default", "dev", clientTUN, "src", setup.Address.Addr().String(), "table", clientTable); err != nil {
 		return err
 	}
 	// Keep the endpoint on the original route, including strict reverse-path checks.
-	selector := []string{"priority", clientPriority, "not", "to", setup.Remote.Addr().String() + "/32", "table", clientTable}
+	selector := []string{"priority", strconv.Itoa(priority), "not", "to", setup.Remote.Addr().String() + "/32", "table", clientTable}
 	if err := ip(append([]string{"-4", "rule", "add"}, selector...)...); err != nil {
 		return err
 	}
 	n.undo = append(n.undo, func() error {
 		return ip(append([]string{"-4", "rule", "del"}, selector...)...)
 	})
+	for _, resolver := range setup.DNS {
+		for _, protocol := range []int{unix.IPPROTO_UDP, unix.IPPROTO_TCP} {
+			var routes []route
+			if err := ipJSON(&routes, "-4", "route", "get", resolver.String(), "ipproto", strconv.Itoa(protocol), "dport", "53"); err != nil {
+				return err
+			}
+			if len(routes) == 0 || routes[0].Device != clientTUN {
+				return fmt.Errorf("IPv4 routing policy prevents DNS to %s over the AVP tunnel", resolver)
+			}
+		}
+	}
 	return n.configureDNS(setup.DNS)
 }
 
@@ -100,7 +117,7 @@ func (n *networkChanges) configureServer(setup networkSetup) error {
 		return errors.New("the IPv4 default route must identify one egress interface")
 	}
 	for _, addr := range setup.Devices {
-		if err := checkAddressRoute(addr); err != nil {
+		if err := checkAddressRoute(addr, false); err != nil {
 			return err
 		}
 	}
@@ -131,27 +148,35 @@ add rule inet avp_server postrouting meta nfproto ipv4 iifname %q oifname %q mas
 	return nil
 }
 
-func checkAddressRoute(addr netip.Addr) error {
+func checkAddressRoute(addr netip.Addr, allowRoutedPrefix bool) error {
 	var routes []route
 	if err := ipJSON(&routes, "-4", "route", "show", "table", "all", "match", addr.String()+"/32"); err != nil {
 		return err
 	}
 	for _, r := range routes {
-		if r.Destination != "default" {
-			return fmt.Errorf("tunnel address %s overlaps an existing IPv4 route", addr)
+		if r.Destination == "default" {
+			continue
 		}
+		// A client /32 can coexist with a broader indirect route. An exact route
+		// or an on-link subnet may already use the address on the local network.
+		if allowRoutedPrefix && r.Gateway != "" {
+			if prefix, err := netip.ParsePrefix(r.Destination); err == nil && prefix.Bits() < 32 {
+				continue
+			}
+		}
+		return fmt.Errorf("tunnel address %s overlaps an existing IPv4 route", addr)
 	}
 	return nil
 }
 
-func checkClientRouting() error {
+func clientRulePriority() (int, error) {
 	var routes []route
 	if err := ipJSON(&routes, "-4", "route", "show", "table", "all"); err != nil {
-		return err
+		return 0, err
 	}
 	for _, r := range routes {
 		if r.Table == clientTable {
-			return errors.New("AVP routing table is already in use")
+			return 0, errors.New("AVP routing table is already in use")
 		}
 	}
 	var rules []struct {
@@ -159,14 +184,26 @@ func checkClientRouting() error {
 		Table    string `json:"table"`
 	}
 	if err := ipJSON(&rules, "-4", "rule", "show"); err != nil {
-		return err
+		return 0, err
 	}
+	priority := 1
+	used := make(map[int]bool, len(rules))
 	for _, rule := range rules {
-		if rule.Table == clientTable || rule.Priority == 1 || (rule.Priority == 0 && rule.Table != "255") {
-			return errors.New("an existing IPv4 routing rule conflicts with AVP")
+		if rule.Table == clientTable || (rule.Priority == 0 && rule.Table != localTable) {
+			return 0, errors.New("an existing IPv4 routing rule conflicts with AVP")
+		}
+		used[rule.Priority] = true
+		// Keep local delivery ahead of the tunnel, including WSL mirrored networking.
+		if rule.Table == localTable && rule.Priority >= priority {
+			priority = rule.Priority + 1
 		}
 	}
-	return nil
+	for ; priority < mainRulePriority; priority++ {
+		if !used[priority] {
+			return priority, nil
+		}
+	}
+	return 0, errors.New("no free IPv4 routing rule priority between the local and main tables")
 }
 
 func bringUp(name string, mtu int) error {
