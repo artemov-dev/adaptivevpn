@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -26,33 +27,10 @@ func Dial(ctx context.Context, profile config.Client, socket net.PacketConn) (*S
 	if err != nil {
 		return nil, errors.New("invalid CONNECT-IP endpoint")
 	}
-	port := profile.Endpoint.Port()
-	if port == "" {
-		port = "443"
+	remote, err := resolveEndpoint(setup, profile.Endpoint, socket != nil)
+	if err != nil {
+		return nil, err
 	}
-	// Resolve before opening a QUIC socket so DNS uses the setup deadline too.
-	addresses, err := net.DefaultResolver.LookupNetIP(setup, "ip", profile.Endpoint.Hostname())
-	if err != nil || len(addresses) == 0 {
-		if setup.Err() != nil {
-			return nil, setup.Err()
-		}
-		return nil, errors.New("could not resolve the VPN server address")
-	}
-	ip := addresses[0].Unmap()
-	for _, candidate := range addresses {
-		if candidate.Unmap().Is4() {
-			ip = candidate.Unmap()
-			break
-		}
-	}
-	if socket != nil && !ip.Is4() {
-		return nil, errors.New("the IPv4 tunnel requires an IPv4 address for the VPN server")
-	}
-	portNumber, err := strconv.ParseUint(port, 10, 16)
-	if err != nil || portNumber == 0 {
-		return nil, errors.New("invalid VPN server port")
-	}
-	remote := netip.AddrPortFrom(ip, uint16(portNumber))
 	tlsConfig := profile.TLS.Clone()
 	tlsConfig.NextProtos = []string{http3.NextProtoH3}
 	quicConfig := &quic.Config{
@@ -119,6 +97,36 @@ func Dial(ctx context.Context, profile config.Client, socket net.PacketConn) (*S
 	session.Address = assigned[0].IPPrefix
 	ready = true
 	return session, nil
+}
+
+func resolveEndpoint(ctx context.Context, endpoint *url.URL, ipv4Only bool) (netip.AddrPort, error) {
+	port := endpoint.Port()
+	if port == "" {
+		port = "443"
+	}
+	// Resolve before opening a QUIC socket so DNS uses the setup deadline too.
+	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", endpoint.Hostname())
+	if err != nil || len(addresses) == 0 {
+		if ctx.Err() != nil {
+			return netip.AddrPort{}, ctx.Err()
+		}
+		return netip.AddrPort{}, errors.New("could not resolve the VPN server address")
+	}
+	ip := addresses[0].Unmap()
+	for _, candidate := range addresses {
+		if candidate.Unmap().Is4() {
+			ip = candidate.Unmap()
+			break
+		}
+	}
+	if ipv4Only && !ip.Is4() {
+		return netip.AddrPort{}, errors.New("the IPv4 tunnel requires an IPv4 address for the VPN server")
+	}
+	portNumber, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || portNumber == 0 {
+		return netip.AddrPort{}, errors.New("invalid VPN server port")
+	}
+	return netip.AddrPortFrom(ip, uint16(portNumber)), nil
 }
 
 func setupError(ctx context.Context, resp *http.Response, err error) error {
