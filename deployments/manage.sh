@@ -126,6 +126,72 @@ update() {
     printf 'AdaptiveVPN updated to %s (%s)\n' "$requested" "$digest"
 }
 
+policy_command() {
+    network=none
+    [ "$1" != refresh-ru ] || network=bridge
+    policy_dir="$state/data/server/policy"
+    [ -d "$state/data/server" ] && [ ! -L "$state/data/server" ] && [ ! -L "$policy_dir" ] ||
+        die 'Invalid server policy directory'
+    install -d -m 0700 "$policy_dir"
+    container=$(compose ps --all -q avp-server)
+    if [ -n "$container" ]; then
+        image=$(docker container inspect --format '{{.Image}}' "$container" 9>&-)
+    else
+        image=$(sed -n 's/^AVP_IMAGE=//p' "$state/.env")
+    fi
+    case "$image" in ''|-*|*[!A-Za-z0-9._/:@-]*) die 'The installed image reference is invalid' ;; esac
+    docker run --rm --pull=never --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+        --network "$network" --mount "type=bind,source=$policy_dir,target=/policy" \
+        "$image" policy -dir /policy "$@" 9>&-
+}
+
+install_refresh_file() {
+    target=$1
+    mode=$2
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        [ -f "$target" ] && [ ! -L "$target" ] && grep -qx '# Managed by avp-admin policy' "$target" ||
+            die "Refresh file already exists: $target"
+    fi
+    temporary=$(mktemp "$target.XXXXXXXX")
+    if ! { cat > "$temporary" && chmod "$mode" "$temporary" && mv -- "$temporary" "$target"; }; then
+        rm -f -- "$temporary"
+        die "Could not install $target"
+    fi
+}
+
+enable_policy_refresh() {
+    [ -d /run/systemd/system ] || die 'Automatic policy refresh requires systemd'
+    printf '%s\n%s\n' '# Managed by avp-admin policy' "$1" |
+        install_refresh_file "$state/policy-refresh.sh" 0700
+    install_refresh_file /etc/systemd/system/adaptivevpn-policy-refresh.service 0644 <<'EOF'
+# Managed by avp-admin policy
+[Unit]
+Description=Refresh the AdaptiveVPN RU prefix list
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /var/lib/adaptivevpn/policy-refresh.sh policy refresh-ru
+EOF
+    install_refresh_file /etc/systemd/system/adaptivevpn-policy-refresh.timer 0644 <<'EOF'
+# Managed by avp-admin policy
+[Unit]
+Description=Refresh the AdaptiveVPN RU prefix list daily
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+    systemctl daemon-reload 9>&-
+    systemctl enable --now adaptivevpn-policy-refresh.timer 9>&-
+}
+
 case "$1" in
     status) status ;;
     logs) compose logs --tail 80 --no-color avp-server ;;
@@ -133,5 +199,13 @@ case "$1" in
     stop) compose stop avp-server ;;
     restart) compose restart avp-server; start "$state/.env" --no-recreate ;;
     update) update "$2" ;;
+    policy)
+        shift
+        case "$1" in
+            show|refresh-ru|add-app|remove-app) policy_command "$@" ;;
+            enable-refresh) enable_policy_refresh "$2" ;;
+            disable-refresh) systemctl disable --now adaptivevpn-policy-refresh.timer 9>&- ;;
+            *) die 'Unknown policy command' ;;
+        esac ;;
     *) die 'Unknown server command' ;;
 esac

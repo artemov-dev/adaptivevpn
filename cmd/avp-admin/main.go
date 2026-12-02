@@ -24,8 +24,16 @@ func run(args []string) int {
 		return 2
 	}
 	action := args[0]
+	var policyCommand string
 	switch action {
 	case "setup", "status", "logs", "start", "stop", "restart", "update":
+	case "policy":
+		if len(args) < 2 {
+			usage()
+			return 2
+		}
+		policyCommand = args[1]
+		args = args[1:]
 	case "-h", "-help", "--help":
 		usage()
 		return 0
@@ -52,13 +60,20 @@ func run(args []string) int {
 		flags.StringVar(&opts.DNS, "dns", "9.9.9.9", "IPv4 DNS server inside the tunnel")
 	}
 	_ = flags.Parse(args[1:])
-	if flags.NArg() != 1 {
+	if flags.NArg() != 1 && (action != "policy" || flags.NArg() != 2) {
 		flags.Usage()
 		return 2
 	}
 	opts.Destination = flags.Arg(0)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if action == "policy" {
+		if err := setup.ManagePolicy(ctx, opts.SSHOptions, policyCommand, flags.Arg(1), os.Stdin, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "avp-admin:", err)
+			return 1
+		}
+		return 0
+	}
 	if action != "setup" {
 		if err := setup.Manage(ctx, opts.SSHOptions, action, version, os.Stdin, os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "avp-admin:", err)
@@ -81,4 +96,5 @@ func run(args []string) int {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "Usage: avp-admin {setup|status|logs|start|stop|restart|update} [options] [user@]host")
+	fmt.Fprintln(os.Stderr, "       avp-admin policy {show|refresh-ru|add-app|remove-app|enable-refresh|disable-refresh} [SSH options] [user@]host [date or package]")
 }

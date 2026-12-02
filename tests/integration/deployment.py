@@ -172,12 +172,53 @@ def exercise(image, work):
             return run(work / "avp-admin", action, *ssh_args, *flags, target, timeout=100,
                        env={**os.environ, "AVP_SSH": shutil.which("ssh")})
 
+        policy_date = os.environ.get("AVP_TEST_POLICY_DATE")
+        if policy_date:
+            policy_path = f"{STATE}/data/server/policy"
+            cache_path = work / "policy-cache.json"
+            package = "dev.adaptivevpn.routing.excluded"
+            def policy_command(action, *arguments):
+                return run(work / "avp-admin", "policy", action, *ssh_args, target, *arguments)
+            def sync_policy():
+                return run(work / "avp-client", "-config", profile / "client.json", "-policy-cache", cache_path)
+
+            policy_command("refresh-ru", policy_date)
+            first_policy = json.loads(policy_command("show"))
+            assert first_policy["revision"] == 1 and first_policy["ru_date"] == policy_date
+            assert first_policy["ru_ipv4"] and first_policy["android_excluded_packages"] == []
+            assert "revision 1 from server" in sync_policy()
+            policy_command("add-app", package)
+            assert "revision 2 from server" in sync_policy()
+            published_policy = cache_path.read_bytes()
+            assert json.loads(published_policy)["android_excluded_packages"] == [package]
+            assert "revision 2" in policy_command("refresh-ru", policy_date)
+            rejected = subprocess.run(
+                ["docker", "exec", vps, "docker", "run", "--rm", "--pull=never", "--network", "none",
+                 "--mount", f"type=bind,source={policy_path},target=/policy", remote_image,
+                 "policy", "-dir", "/policy", "refresh-ru", policy_date],
+                capture_output=True, text=True, timeout=40)
+            assert rejected.returncode == 1 and "query RIPEstat" in rejected.stderr, rejected.stderr
+            assert "revision 2 from server" in sync_policy() and cache_path.read_bytes() == published_policy
+            assert run(*compose, "ps", "-q").strip() == second
+            check_traffic(network, work, profile)
+            print(f"Policy imported {len(first_policy['ru_ipv4'])} prefixes, refreshed without interruption, "
+                  "and survived an upstream outage", flush=True)
+
         assert "healthy" in manage("status", "-ssh", shutil.which("ssh"))
         assert "AdaptiveVPN listening" in manage("logs")
         manage("stop")
         assert "Exited" in manage("status")
+        if policy_date:
+            assert "revision 2 from cache" in sync_policy()
+            assert cache_path.read_bytes() == published_policy
         manage("start")
         assert "healthy" in manage("status")
+        if policy_date:
+            assert "revision 2 from server" in sync_policy()
+            assert "revision 3" in policy_command("remove-app", package)
+            assert "revision 3 from server" in sync_policy()
+            assert json.loads(cache_path.read_bytes())["android_excluded_packages"] == []
+            print("Policy client cache survived an API outage; policy survived container restart", flush=True)
         manage("restart")
         assert "healthy" in manage("status")
         check_traffic(network, work, profile)

@@ -24,8 +24,9 @@ func main() {
 	linuxnet.HandleWorker()
 	path := flag.String("config", "", "path to the client JSON profile")
 	sessionOnly := flag.Bool("session-only", false, "test CONNECT-IP without configuring the network")
+	policyCache := flag.String("policy-cache", "", "check policy delivery using a cache file dedicated to this profile")
 	flag.Parse()
-	if *path == "" || flag.NArg() != 0 {
+	if *path == "" || flag.NArg() != 0 || (*sessionOnly && *policyCache != "") {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -33,16 +34,29 @@ func main() {
 	log.SetOutput(io.Discard)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *path, *sessionOnly); err != nil && !errors.Is(err, context.Canceled) {
+	if err := run(ctx, *path, *sessionOnly, *policyCache); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "avp-client:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, path string, sessionOnly bool) error {
+func run(ctx context.Context, path string, sessionOnly bool, policyCache string) error {
 	profile, err := config.LoadClient(path)
 	if err != nil {
 		return err
+	}
+	if policyCache != "" {
+		doc, cached, err := connectip.RefreshPolicy(ctx, profile, policyCache)
+		if err != nil {
+			return err
+		}
+		source := "server"
+		if cached {
+			source = "cache"
+		}
+		fmt.Printf("Policy revision %d from %s, %d IPv4 prefixes, %d excluded Android packages\n",
+			doc.Revision, source, len(doc.RUIPv4), len(doc.ExcludedApps))
+		return nil
 	}
 	var socket net.PacketConn
 	var outerPort uint16
