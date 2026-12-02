@@ -20,6 +20,16 @@ import (
 // RefreshPolicy reads the authenticated policy and maintains a cache dedicated
 // to this profile. A temporary outage may use a valid cached copy.
 func RefreshPolicy(ctx context.Context, profile config.Client, cachePath string) (policy.Document, bool, error) {
+	return checkPolicy(ctx, profile, cachePath, nil, true)
+}
+
+// CheckPolicy validates the next policy against the applied cache. The caller
+// can commit the candidate after its platform accepts the network settings.
+func CheckPolicy(ctx context.Context, profile config.Client, cachePath string, socket net.PacketConn) (policy.Document, bool, error) {
+	return checkPolicy(ctx, profile, cachePath, socket, false)
+}
+
+func checkPolicy(ctx context.Context, profile config.Client, cachePath string, socket net.PacketConn, save bool) (policy.Document, bool, error) {
 	cached, cacheErr := policy.Read(cachePath)
 	fallback := func(err error) (policy.Document, bool, error) {
 		if ctx.Err() != nil {
@@ -42,6 +52,15 @@ func RefreshPolicy(ctx context.Context, profile config.Client, cachePath string)
 	transport := &http3.Transport{
 		TLSClientConfig: profile.TLS.Clone(),
 		QUICConfig:      &quic.Config{InitialPacketSize: minimumQUICPacketSize},
+	}
+	if socket != nil {
+		transport.Dial = func(ctx context.Context, _ string, tlsConfig *tls.Config, quicConfig *quic.Config) (*quic.Conn, error) {
+			remote, err := resolveEndpoint(ctx, &endpoint, true)
+			if err != nil {
+				return nil, err
+			}
+			return quic.Dial(ctx, socket, net.UDPAddrFromAddrPort(remote), tlsConfig, quicConfig)
+		}
 	}
 	defer transport.Close()
 	client := &http.Client{
@@ -89,8 +108,10 @@ func RefreshPolicy(ctx context.Context, profile config.Client, cachePath string)
 			return doc, false, nil
 		}
 	}
-	if err := policy.Write(cachePath, doc); err != nil {
-		return policy.Document{}, false, fmt.Errorf("save policy cache: %w", err)
+	if save {
+		if err := policy.Write(cachePath, doc); err != nil {
+			return policy.Document{}, false, fmt.Errorf("save policy cache: %w", err)
+		}
 	}
 	return doc, false, nil
 }
