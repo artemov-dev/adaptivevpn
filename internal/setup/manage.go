@@ -6,8 +6,10 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"time"
 
 	"adaptivevpn/deployments"
+	"adaptivevpn/internal/policy"
 )
 
 var releaseVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
@@ -15,10 +17,7 @@ var releaseVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 // Manage operates on the Compose project installed by Run, using the same
 // remote lock so it cannot change the service during setup.
 func Manage(ctx context.Context, opts SSHOptions, action, version string, input io.Reader, output, progress io.Writer) error {
-	if err := opts.validate(); err != nil {
-		return err
-	}
-	arguments := action
+	arguments := []string{action}
 	switch action {
 	case "status", "logs", "start", "stop", "restart":
 	case "update":
@@ -26,17 +25,55 @@ func Manage(ctx context.Context, opts SSHOptions, action, version string, input 
 		if !releaseVersionPattern.MatchString(version) {
 			return fmt.Errorf("specify -version with a release version such as 0.1.1")
 		}
-		arguments += " " + version
+		arguments = append(arguments, version)
 	default:
 		return fmt.Errorf("unknown server command %q", action)
 	}
-	quoted := "'" + strings.ReplaceAll(deployments.Manage, "'", "'\"'\"'") + "'"
+	return runManagement(ctx, opts, arguments, input, output, progress)
+}
+
+func ManagePolicy(ctx context.Context, opts SSHOptions, action, argument string, input io.Reader, output, progress io.Writer) error {
+	args := []string{"policy", action}
+	switch action {
+	case "show", "enable-refresh", "disable-refresh":
+		if argument != "" {
+			return fmt.Errorf("%s takes no additional argument", action)
+		}
+	case "refresh-ru":
+		if argument != "" {
+			if _, err := time.Parse("2006-01-02", argument); err != nil {
+				return fmt.Errorf("specify an RU snapshot date in YYYY-MM-DD format")
+			}
+			args = append(args, argument)
+		}
+	case "add-app", "remove-app":
+		if !policy.ValidPackageName(argument) {
+			return fmt.Errorf("specify a valid Android package name")
+		}
+		args = append(args, argument)
+	default:
+		return fmt.Errorf("unknown policy command %q", action)
+	}
+	if action == "enable-refresh" {
+		args = append(args, deployments.Manage)
+	}
+	return runManagement(ctx, opts, args, input, output, progress)
+}
+
+func runManagement(ctx context.Context, opts SSHOptions, args []string, input io.Reader, output, progress io.Writer) error {
+	if err := opts.validate(); err != nil {
+		return err
+	}
+	shellQuote := func(arg string) string { return "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "'" }
 	remote := `if [ "$(id -u)" -eq 0 ]; then set --; else set -- ` + opts.sudo() + `; fi
-exec "$@" sh -c ` + quoted + " avp-admin " + arguments
+exec "$@" sh -c ` + shellQuote(deployments.Manage) + " avp-admin"
+	for _, arg := range args {
+		remote += " " + shellQuote(arg)
+	}
 	cmd := opts.remoteCommand(ctx, remote)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, progress
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("SSH %s failed: %w", action, err)
+		return fmt.Errorf("SSH %s failed: %w", args[0], err)
 	}
 	return nil
 }

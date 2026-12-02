@@ -16,12 +16,25 @@ import (
 
 	"adaptivevpn/internal/config"
 	"adaptivevpn/internal/linuxnet"
+	"adaptivevpn/internal/policy"
 	"adaptivevpn/internal/transport/connectip"
 	"adaptivevpn/internal/tunnel"
 )
 
 func main() {
 	linuxnet.HandleWorker()
+	if len(os.Args) > 1 && os.Args[1] == "policy" {
+		flags := flag.NewFlagSet("avp-server policy", flag.ExitOnError)
+		dir := flags.String("dir", "/etc/adaptivevpn/policy", "directory for the routing policy")
+		_ = flags.Parse(os.Args[2:])
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := policy.Admin(ctx, *dir, flags.Args(), os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "avp-server policy:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	path := flag.String("config", "", "path to the server JSON configuration")
 	sessionOnly := flag.Bool("session-only", false, "test CONNECT-IP without configuring the network")
 	flag.Parse()

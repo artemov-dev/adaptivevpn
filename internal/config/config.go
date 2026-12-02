@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"adaptivevpn/internal/policy"
 )
 
 const (
@@ -31,10 +33,11 @@ type Client struct {
 }
 
 type Server struct {
-	Endpoint *url.URL
-	Listen   string
-	TLS      *tls.Config
-	Devices  map[[sha256.Size]byte]netip.Addr
+	Endpoint   *url.URL
+	Listen     string
+	TLS        *tls.Config
+	Devices    map[[sha256.Size]byte]netip.Addr
+	PolicyPath string
 }
 
 func LoadClient(path string) (Client, error) {
@@ -146,7 +149,8 @@ func LoadServer(path string) (Server, error) {
 			ClientCAs:              roots,
 			SessionTicketsDisabled: true,
 		},
-		Devices: devices,
+		Devices:    devices,
+		PolicyPath: filepath.Join(filepath.Dir(path), policy.Directory, policy.Filename),
 	}, nil
 }
 

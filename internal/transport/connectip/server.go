@@ -3,6 +3,7 @@ package connectip
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"adaptivevpn/internal/config"
+	"adaptivevpn/internal/policy"
 	masque "github.com/quic-go/connect-ip-go"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
@@ -23,7 +25,7 @@ func Serve(ctx context.Context, socket net.PacketConn, profile config.Server, fo
 	if err != nil {
 		return errors.New("invalid CONNECT-IP endpoint")
 	}
-	handler := &serverHandler{endpoint: endpoint, devices: profile.Devices, forward: forward}
+	handler := &serverHandler{endpoint: endpoint, devices: profile.Devices, forward: forward, policyPath: profile.PolicyPath}
 	server := &http3.Server{
 		TLSConfig: profile.TLS,
 		QUICConfig: &quic.Config{
@@ -53,15 +55,17 @@ func Serve(ctx context.Context, socket net.PacketConn, profile config.Server, fo
 }
 
 type serverHandler struct {
-	endpoint *uritemplate.Template
-	devices  map[[sha256.Size]byte]netip.Addr
-	active   sync.Map
-	forward  func(context.Context, *Session)
+	endpoint   *uritemplate.Template
+	devices    map[[sha256.Size]byte]netip.Addr
+	active     sync.Map
+	forward    func(context.Context, *Session)
+	policyPath string
 }
 
 func (s *serverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// quic-go constructs the request URL from :path for Extended CONNECT.
-	if r.URL.EscapedPath() != config.TunnelPath || r.URL.ForceQuery || r.URL.RawQuery != "" {
+	path := r.URL.EscapedPath()
+	if (path != config.TunnelPath && path != policy.Path) || r.URL.ForceQuery || r.URL.RawQuery != "" {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -73,6 +77,22 @@ func (s *serverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ip, allowed := s.devices[fingerprint]
 	if !allowed {
 		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if path == policy.Path {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		doc, err := policy.Read(s.policyPath)
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(doc)
 		return
 	}
 	req, err := masque.ParseProxyRequest(r, s.endpoint)

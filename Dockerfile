@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends iproute2 nftables \
+    && apt-get install -y --no-install-recommends ca-certificates iproute2 nftables \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/avp-server /usr/local/bin/avp-server
 EXPOSE 8443/udp

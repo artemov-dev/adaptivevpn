@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.adaptivevpn.routing.included" android:versionCode="1">
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="33" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="AdaptiveVPN UDP probe">
+        <activity android:name="dev.adaptivevpn.routing.ProbeActivity" android:exported="true" />
+    </application>
+</manifest>
