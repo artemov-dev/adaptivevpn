@@ -257,6 +257,44 @@ def exercise(image, work):
         assert snapshot(profile) == state
         print("SSH upgrade, version reporting, rollback and the original VPN profile passed", flush=True)
 
+        before_config = run("docker", "exec", vps, "cat", f"{STATE}/data/server/config.json")
+        before_compose = run("docker", "exec", vps, "cat", f"{STATE}/compose.yaml")
+        command = [work / "avp-admin", "invite", "enable", *ssh_args]
+        conflict = subprocess.run([*command, "-pool", "10.73.0.0/29", target],
+                                  capture_output=True, text=True, timeout=30)
+        assert conflict.returncode == 1 and "overlaps a configured device" in conflict.stderr, conflict.stderr
+
+        # Fail only the restart of the candidate, so the real Compose rollback still runs.
+        wrapper = "/usr/local/bin/docker"
+        run("docker", "exec", "-i", vps, "sh", "-ec",
+            f"test ! -e {wrapper}; cat > {wrapper}; chmod 0755 {wrapper}", input="""#!/bin/sh
+case " $* " in
+    *' up '*--force-recreate*)
+        if grep -q '"enrollment"' /var/lib/adaptivevpn/data/server/config.json; then
+            exit 47
+        fi ;;
+esac
+exec /usr/bin/docker "$@"
+""")
+        try:
+            failed = subprocess.run([*command, target], capture_output=True, text=True, timeout=100)
+        finally:
+            run("docker", "exec", vps, "unlink", wrapper)
+        assert failed.returncode == 1 and "Restoring the previous enrollment configuration" in failed.stderr, failed.stderr
+        assert run("docker", "exec", vps, "cat", f"{STATE}/data/server/config.json") == before_config
+        assert run("docker", "exec", vps, "cat", f"{STATE}/compose.yaml") == before_compose
+        assert "healthy" in manage("status")
+
+        assert "Enrollment enabled" in run(*command, target, timeout=100)
+        enrolled_container = run(*compose, "ps", "-q").strip()
+        assert "Enrollment is already enabled" in run(*command, target, timeout=30)
+        assert run(*compose, "ps", "-q").strip() == enrolled_container
+        assert run(work / "avp-admin", "invite", "create", *ssh_args, "-name", "test-Windows", target).strip().startswith("adaptivevpn://invite#")
+        assert run("docker", "exec", vps, "cat", f"{STATE}/.env") == updated_env
+        check_traffic(network, work, profile)
+        assert snapshot(profile) == state
+        print("SSH enrollment activation, rollback, repeat activation and invitation creation passed", flush=True)
+
 
 def main():
     if not __debug__:

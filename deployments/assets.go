@@ -10,3 +10,6 @@ var Bootstrap []byte
 
 //go:embed manage.sh
 var Manage string
+
+//go:embed enable-enrollment.py
+var EnableEnrollment string

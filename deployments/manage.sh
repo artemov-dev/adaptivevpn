@@ -199,6 +199,9 @@ case "$1" in
     stop) compose stop avp-server ;;
     restart) compose restart avp-server; start "$state/.env" --no-recreate ;;
     update) update "$2" ;;
+    invite-enable)
+        command -v python3 >/dev/null 2>&1 || die 'Install Python 3 on the VPS to use invite enable'
+        python3 -c "$2" "$state" "$3" "$4" ;;
     invite) compose exec -T avp-server avp-server invite -name "$2" -ttl "$3" ;;
     device) shift; compose exec -T avp-server avp-server device "$@" ;;
     policy)
