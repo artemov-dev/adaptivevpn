@@ -5,10 +5,18 @@ umask 077
 state=/var/lib/adaptivevpn
 die() { printf 'AdaptiveVPN: %s\n' "$*" >&2; exit 1; }
 missing() { die 'AdaptiveVPN is not installed on this VPS. Run avp-admin setup first.'; }
+already_removed() { printf 'AdaptiveVPN is already removed.\n'; exit 0; }
 
+if [ "$1" = uninstall ]; then
+    [ ! -L "$state" ] || die 'The state directory must not be a symbolic link'
+    [ -e "$state" ] || already_removed
+fi
 [ -f "$state/.lock" ] || missing
 exec 9<"$state/.lock"
 flock -x 9
+if [ "$1" = uninstall ] && [ ! -e "$state/compose.yaml" ] && [ ! -e "$state/.env" ] && [ ! -e "$state/data" ]; then
+    already_removed
+fi
 [ -f "$state/compose.yaml" ] && [ -f "$state/.env" ] || missing
 unset DOCKER_HOST DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES AVP_IMAGE AVP_PORT
 
@@ -145,13 +153,18 @@ policy_command() {
         "$image" policy -dir /policy "$@" 9>&-
 }
 
-install_refresh_file() {
+check_refresh_file() {
     target=$1
-    mode=$2
     if [ -e "$target" ] || [ -L "$target" ]; then
         [ -f "$target" ] && [ ! -L "$target" ] && grep -qx '# Managed by avp-admin policy' "$target" ||
             die "Refresh file already exists: $target"
     fi
+}
+
+install_refresh_file() {
+    target=$1
+    mode=$2
+    check_refresh_file "$target"
     temporary=$(mktemp "$target.XXXXXXXX")
     if ! { cat > "$temporary" && chmod "$mode" "$temporary" && mv -- "$temporary" "$target"; }; then
         rm -f -- "$temporary"
@@ -192,6 +205,56 @@ EOF
     systemctl enable --now adaptivevpn-policy-refresh.timer 9>&-
 }
 
+uninstall() {
+    services=$(compose --project-name adaptivevpn config --services)
+    [ "$services" = avp-server ] || die 'Expected a Compose project with only the avp-server service'
+    timer=/etc/systemd/system/adaptivevpn-policy-refresh.timer
+    service=/etc/systemd/system/adaptivevpn-policy-refresh.service
+    check_refresh_file "$timer"
+    check_refresh_file "$service"
+
+    backup=$(mktemp -d /var/lib/adaptivevpn-backup.XXXXXXXX)
+    mkdir -- "$backup/adaptivevpn" "$backup/systemd"
+    install -m 0600 /dev/null "$backup/adaptivevpn/.lock"
+    printf 'AdaptiveVPN backup directory: %s\n' "$backup"
+
+    # Keep the live lock in place so pending management and setup calls still serialize.
+    set --
+    for path in "$state"/* "$state"/.[!.]* "$state"/..?*; do
+        [ "$path" != "$state/.lock" ] || continue
+        if [ -e "$path" ] || [ -L "$path" ]; then
+            set -- "$@" "$path"
+        fi
+    done
+    compose --project-name adaptivevpn down --rmi all
+
+    if [ -f "$timer" ]; then
+        systemctl disable --now adaptivevpn-policy-refresh.timer 9>&-
+    fi
+    if [ -f "$service" ]; then
+        systemctl stop adaptivevpn-policy-refresh.service 9>&-
+    fi
+    for unit in "$timer" "$service"; do
+        if [ -f "$unit" ]; then
+            mv -- "$unit" "$backup/systemd/"
+        fi
+    done
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload 9>&-
+    fi
+
+    if ! mv -t "$backup/adaptivevpn" -- "$@"; then
+        for path in "$backup/adaptivevpn"/* "$backup/adaptivevpn"/.[!.]* "$backup/adaptivevpn"/..?*; do
+            [ "$path" != "$backup/adaptivevpn/.lock" ] || continue
+            if [ -e "$path" ] || [ -L "$path" ]; then
+                mv -- "$path" "$state/" || die "Could not restore files. Check $backup and $state"
+            fi
+        done
+        die "Could not move server data. Check $backup and $state"
+    fi
+    printf 'AdaptiveVPN removed. Server data: %s/adaptivevpn\n' "$backup"
+}
+
 case "$1" in
     status) status ;;
     logs) compose logs --tail 80 --no-color avp-server ;;
@@ -199,6 +262,7 @@ case "$1" in
     stop) compose stop avp-server ;;
     restart) compose restart avp-server; start "$state/.env" --no-recreate ;;
     update) update "$2" ;;
+    uninstall) uninstall ;;
     invite-enable)
         command -v python3 >/dev/null 2>&1 || die 'Install Python 3 on the VPS to use invite enable'
         python3 -c "$2" "$state" "$3" "$4" ;;
@@ -207,7 +271,7 @@ case "$1" in
     policy)
         shift
         case "$1" in
-            show|refresh-ru|add-app|remove-app) policy_command "$@" ;;
+            show|list-apps|refresh-ru|add-app|remove-app) policy_command "$@" ;;
             enable-refresh) enable_policy_refresh "$2" ;;
             disable-refresh) systemctl disable --now adaptivevpn-policy-refresh.timer 9>&- ;;
             *) die 'Unknown policy command' ;;

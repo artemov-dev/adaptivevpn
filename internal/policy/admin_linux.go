@@ -20,21 +20,29 @@ import (
 
 func Admin(ctx context.Context, dir string, args []string, output io.Writer) error {
 	if len(args) == 0 || len(args) > 2 {
-		return errors.New("expected show, refresh-ru [date], add-app <package>, or remove-app <package>")
+		return errors.New("expected show, list-apps, refresh-ru [date], add-app <package>, or remove-app <package>")
 	}
 	path := filepath.Join(dir, Filename)
 	var snapshot RUSnapshot
 	var name string
 	switch args[0] {
-	case "show":
+	case "show", "list-apps":
 		if len(args) != 1 {
-			return errors.New("show takes no arguments")
+			return fmt.Errorf("%s takes no arguments", args[0])
 		}
 		doc, err := Read(path)
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(output).Encode(doc)
+		if args[0] == "show" {
+			return json.NewEncoder(output).Encode(doc)
+		}
+		for _, name := range doc.ExcludedApps {
+			if _, err := fmt.Fprintln(output, name); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "refresh-ru":
 		var date string
 		if len(args) == 2 {

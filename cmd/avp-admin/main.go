@@ -34,7 +34,9 @@ func run(args []string) int {
 	var deviceCommand string
 	var inviteCommand string
 	switch action {
-	case "setup", "status", "logs", "start", "stop", "restart", "update":
+	case "setup", "status", "logs", "start", "stop", "restart", "update", "uninstall":
+	case "target":
+		return runTarget(args[1:])
 	case "invite":
 		if len(args) < 2 || (args[1] != "create" && args[1] != "enable") {
 			usage()
@@ -66,6 +68,7 @@ func run(args []string) int {
 	flags := flag.NewFlagSet("avp-admin "+action, flag.ExitOnError)
 	var opts setup.Options
 	var version string
+	var policyDate string
 	var inviteName string
 	var inviteQR string
 	var enrollmentPool string
@@ -79,6 +82,9 @@ func run(args []string) int {
 	flags.BoolVar(&opts.Batch, "batch", false, "disable SSH prompts and use passwordless sudo")
 	if action == "update" {
 		flags.StringVar(&version, "version", "", "server release version, for example 0.1.1")
+	}
+	if policyCommand == "refresh-ru" {
+		flags.StringVar(&policyDate, "date", "", "RU snapshot date (YYYY-MM-DD)")
 	}
 	if inviteCommand == "create" {
 		flags.StringVar(&inviteName, "name", "", "device name")
@@ -101,11 +107,44 @@ func run(args []string) int {
 		flags.StringVar(&opts.DNS, "dns", "9.9.9.9", "IPv4 DNS server inside the tunnel")
 	}
 	_ = flags.Parse(args[1:])
-	if flags.NArg() != 1 && (action != "policy" || flags.NArg() != 2) {
+	positional := flags.Args()
+	policyArgument := policyDate
+	switch policyCommand {
+	case "add-app", "remove-app":
+		if len(positional) == 0 {
+			fmt.Fprintln(os.Stderr, "avp-admin: specify the Android package name")
+			return 2
+		}
+		policyArgument = positional[len(positional)-1]
+		positional = positional[:len(positional)-1]
+	case "refresh-ru":
+		if len(positional) == 2 {
+			if policyDate != "" {
+				fmt.Fprintln(os.Stderr, "avp-admin: specify the RU snapshot date once")
+				return 2
+			}
+			policyArgument = positional[1]
+			positional = positional[:1]
+		}
+	}
+	if len(positional) > 1 {
 		flags.Usage()
 		return 2
 	}
-	opts.Destination = flags.Arg(0)
+	if len(positional) == 1 {
+		opts.Destination = positional[0]
+	} else {
+		var err error
+		opts.Destination, err = setup.DefaultTarget()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "avp-admin:", err)
+			return 1
+		}
+		if opts.Destination == "" {
+			fmt.Fprintln(os.Stderr, "avp-admin: specify the VPS or set a default with avp-admin target set <host>")
+			return 2
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if inviteCommand == "enable" {
@@ -135,7 +174,7 @@ func run(args []string) int {
 		return 0
 	}
 	if action == "policy" {
-		if err := setup.ManagePolicy(ctx, opts.SSHOptions, policyCommand, flags.Arg(1), os.Stdin, os.Stdout, os.Stderr); err != nil {
+		if err := setup.ManagePolicy(ctx, opts.SSHOptions, policyCommand, policyArgument, os.Stdin, os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "avp-admin:", err)
 			return 1
 		}
@@ -156,6 +195,36 @@ func run(args []string) int {
 		return 0
 	}
 	return runSetup(ctx, opts, pauseOnError)
+}
+
+func runTarget(args []string) int {
+	var message string
+	var err error
+	switch {
+	case len(args) == 2 && args[0] == "set":
+		err = setup.SetDefaultTarget(args[1])
+		message = "Default VPS: " + args[1]
+	case len(args) == 1 && args[0] == "show":
+		var target string
+		target, err = setup.DefaultTarget()
+		if target == "" {
+			message = "No default VPS configured."
+		} else {
+			message = "Default VPS: " + target
+		}
+	case len(args) == 1 && args[0] == "clear":
+		err = setup.ClearDefaultTarget()
+		message = "Default VPS cleared."
+	default:
+		fmt.Fprintln(os.Stderr, "Usage: avp-admin target set <host> | target show | target clear")
+		return 2
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "avp-admin:", err)
+		return 1
+	}
+	fmt.Println(message)
+	return 0
 }
 
 func runSetup(ctx context.Context, opts setup.Options, pauseOnError bool) (code int) {
@@ -203,10 +272,14 @@ func saveInvitationQR(path, link string) error {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: avp-admin {setup|status|logs|start|stop|restart|update} [options] [user@]host")
-	fmt.Fprintln(os.Stderr, "       avp-admin policy {show|refresh-ru|add-app|remove-app|enable-refresh|disable-refresh} [SSH options] [user@]host [date or package]")
-	fmt.Fprintln(os.Stderr, "       avp-admin invite create -name <device> [-ttl 30m] [-qr invitation.png] [SSH options] [user@]host")
-	fmt.Fprintln(os.Stderr, "       avp-admin invite enable [-pool 10.73.1.0/29] [-dns 9.9.9.9] [SSH options] [user@]host")
-	fmt.Fprintln(os.Stderr, "       avp-admin device list [SSH options] [user@]host")
-	fmt.Fprintln(os.Stderr, "       avp-admin device revoke -id <device ID> [SSH options] [user@]host")
+	fmt.Fprintln(os.Stderr, "Usage: avp-admin target set <host> | target show | target clear")
+	fmt.Fprintln(os.Stderr, "       avp-admin {setup|status|logs|start|stop|restart|update|uninstall} [options] [host]")
+	fmt.Fprintln(os.Stderr, "       avp-admin policy {show|list-apps|enable-refresh|disable-refresh} [SSH options] [host]")
+	fmt.Fprintln(os.Stderr, "       avp-admin policy refresh-ru [-date YYYY-MM-DD] [SSH options] [host]")
+	fmt.Fprintln(os.Stderr, "       avp-admin policy {add-app|remove-app} [SSH options] [host] <package>")
+	fmt.Fprintln(os.Stderr, "       avp-admin invite create -name <device> [-ttl 30m] [-qr invitation.png] [SSH options] [host]")
+	fmt.Fprintln(os.Stderr, "       avp-admin invite enable [-pool 10.73.1.0/29] [-dns 9.9.9.9] [SSH options] [host]")
+	fmt.Fprintln(os.Stderr, "       avp-admin device list [SSH options] [host]")
+	fmt.Fprintln(os.Stderr, "       avp-admin device revoke -id <device ID> [SSH options] [host]")
+	fmt.Fprintln(os.Stderr, "A host may be an SSH alias or [user@]host. Omit it to use the saved default VPS.")
 }

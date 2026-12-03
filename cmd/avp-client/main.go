@@ -22,6 +22,20 @@ import (
 
 func main() {
 	linuxnet.HandleWorker()
+	if len(os.Args) > 1 && os.Args[1] == "enroll" {
+		if len(os.Args) != 2 {
+			fmt.Fprintln(os.Stderr, "Usage: avp-client enroll (reads the invitation from the terminal or standard input)")
+			os.Exit(2)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := enroll(ctx)
+		stop()
+		if err != nil && !errors.Is(err, context.Canceled) {
+			fmt.Fprintln(os.Stderr, "avp-client:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	path := flag.String("config", "", "path to the client JSON profile")
 	sessionOnly := flag.Bool("session-only", false, "test CONNECT-IP without configuring the network")
 	policyCache := flag.String("policy-cache", "", "check policy delivery using a cache file dedicated to this profile")

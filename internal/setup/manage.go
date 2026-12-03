@@ -56,7 +56,7 @@ func ManageDevices(ctx context.Context, opts SSHOptions, action, id string, inpu
 func Manage(ctx context.Context, opts SSHOptions, action, version string, input io.Reader, output, progress io.Writer) error {
 	arguments := []string{action}
 	switch action {
-	case "status", "logs", "start", "stop", "restart":
+	case "status", "logs", "start", "stop", "restart", "uninstall":
 	case "update":
 		version = strings.TrimPrefix(version, "v")
 		if !releaseVersionPattern.MatchString(version) {
@@ -72,7 +72,7 @@ func Manage(ctx context.Context, opts SSHOptions, action, version string, input 
 func ManagePolicy(ctx context.Context, opts SSHOptions, action, argument string, input io.Reader, output, progress io.Writer) error {
 	args := []string{"policy", action}
 	switch action {
-	case "show", "enable-refresh", "disable-refresh":
+	case "show", "list-apps", "enable-refresh", "disable-refresh":
 		if argument != "" {
 			return fmt.Errorf("%s takes no additional argument", action)
 		}
