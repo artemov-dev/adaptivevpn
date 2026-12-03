@@ -4,17 +4,18 @@
 
 ## Не выпущено
 
+## [0.1.6] — 2026-12-03
+
 ### Добавлено
 
 - Команда `avp-admin uninstall` удаляет стандартную серверную установку через SSH и сохраняет её данные в резервной папке на VPS.
 - Команда `avp-admin policy list-apps` выводит имена пакетов Android, исключённых из VPN, по одному в строке.
 - Команда `avp-client enroll` в Linux и WSL регистрирует устройство по одноразовой ссылке и сохраняет локальный профиль.
-- Команды `avp-admin target set`, `target show` и `target clear` управляют VPS по умолчанию в Windows и Linux. Явный адрес переопределяет настройку для одного вызова.
+- Команды `avp-admin target set`, `target show` и `target clear` управляют VPS по умолчанию в Windows и Linux. Явный адрес переопределяет настройку для одного вызова. Снимок RIPEstat можно выбрать по дате через `policy refresh-ru -date` с сохранённым VPS.
 
 ### Документация
 
-- README сокращён до основных команд PowerShell. Настройка SSH, отладка, переустановка и ручные процедуры описаны в руководствах.
-- В README добавлен быстрый старт Linux с теми же командами управления VPS и подключением по приглашению.
+- README содержит короткие инструкции для Windows и Linux. Настройка SSH, диагностика, переустановка и ручные процедуры описаны в справке.
 
 ## [0.1.5] — 2026-12-03
 
@@ -78,6 +79,7 @@
 - Применение маршрутов и DNS на клиенте Linux, блокировка прямого IPv6 и возврат сетевых настроек после завершения основного процесса.
 - Установка сервера на VPS через `avp-admin setup` по SSH и публикация серверного образа для Linux AMD64 и ARM64.
 
+[0.1.6]: https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.6
 [0.1.5]: https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5
 [0.1.4]: https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4
 [0.1.3]: https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.3

@@ -1,6 +1,6 @@
 # Подключение устройства
 
-Используйте профиль от администратора AdaptiveVPN или одноразовое приглашение от сервера v0.1.4 или новее. Для импорта приглашений в Linux нужен клиент новее v0.1.5. [Управление приглашениями](DEPLOYMENT.md#приглашения-для-устройств)
+Используйте профиль от администратора AdaptiveVPN или одноразовое приглашение от сервера v0.1.4 или новее. Для импорта приглашений в Linux нужен клиент v0.1.6 или новее. [Управление приглашениями](DEPLOYMENT.md#приглашения-для-устройств)
 
 ## Linux и WSL
 
@@ -45,29 +45,29 @@ sudo "$HOME/.local/bin/avp-client" -config "${XDG_CONFIG_HOME:-$HOME/.config}/ad
 Откройте обычный PowerShell. Вставьте команду и нажмите `Enter`. Команда работает без входа в GitHub, WSL и прав администратора.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1')))
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.6/scripts/Install-AVPClient.ps1')))
 ```
 
-Скрипт скачивает выпуск v0.1.5 для Windows x64 или ARM64 и Wintun, сверяет SHA-256 и распаковывает комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. После сообщения `AdaptiveVPN is ready` команды `avp-admin`, `avp-client` и `avp-setup` доступны из любой папки в текущем и новых окнах PowerShell. Если другое окно PowerShell было открыто до установки, откройте его заново. [Код скрипта установки](https://github.com/artemov-dev/adaptivevpn/blob/v0.1.5/scripts/Install-AVPClient.ps1)
+Скрипт скачивает выпуск v0.1.6 для Windows x64 или ARM64 и Wintun, сверяет SHA-256 и распаковывает комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. После сообщения `AdaptiveVPN is ready` команды `avp-admin`, `avp-client` и `avp-setup` доступны из любой папки в текущем и новых окнах PowerShell. Если другое окно PowerShell было открыто до установки, откройте его заново. [Код скрипта установки](https://github.com/artemov-dev/adaptivevpn/blob/v0.1.6/scripts/Install-AVPClient.ps1)
 
-Для ручной установки распакуйте Windows-архив и скопируйте `wintun.dll` из `wintun\bin\amd64` для Windows x64 или `wintun\bin\arm64` для Windows ARM64 рядом с `avp-client.exe`. Добавьте папку распаковки в пользовательскую переменную `Path` через «Изменение переменных среды для этой учётной записи» и откройте новое окно PowerShell. [Выпуск v0.1.5](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5) · [Официальный архив Wintun](https://www.wintun.net/)
+Для ручной установки распакуйте Windows-архив и скопируйте `wintun.dll` из `wintun\bin\amd64` для Windows x64 или `wintun\bin\arm64` для Windows ARM64 рядом с `avp-client.exe`. Добавьте папку распаковки в пользовательскую переменную `Path` через «Изменение переменных среды для этой учётной записи» и откройте новое окно PowerShell. [Выпуск v0.1.6](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.6) · [Официальный архив Wintun](https://www.wintun.net/)
 
 ### Обновление клиента в Windows
 
 Остановите VPN через `Ctrl+C` и закройте мастер настройки, если он открыт. Запустите установщик с параметром `-Action Reinstall` в обычном PowerShell.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1'))) -Action Reinstall
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.6/scripts/Install-AVPClient.ps1'))) -Action Reinstall
 ```
 
-Скрипт проверит скачанные архивы, затем заменит файлы программы в стандартной папке клиента. Используйте тот же `client.json` после переустановки. Для `invite enable` достаточно обновить Windows-клиент до v0.1.5, если на VPS уже установлена v0.1.4 или новее. [Включение регистрации](DEPLOYMENT.md#включение-регистрации-через-avp-admin)
+Скрипт проверит скачанные архивы, затем заменит файлы программы в стандартной папке клиента. Используйте тот же `client.json` после переустановки. В `avp-admin` v0.1.6 команда `invite enable` работает с сервером v0.1.4 или новее. [Включение регистрации](DEPLOYMENT.md#включение-регистрации-через-avp-admin)
 
 ### Удаление клиента в Windows
 
 Остановите VPN через `Ctrl+C` и закройте мастер настройки. Запустите тот же скрипт с параметром `-Action Uninstall` в обычном PowerShell.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1'))) -Action Uninstall
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.6/scripts/Install-AVPClient.ps1'))) -Action Uninstall
 ```
 
 Скрипт удалит четыре файла программы из папки установки и её запись из пользовательского `Path`. Профили и ключи останутся доступны для переустановки. [Удаление сервера с VPS](DEPLOYMENT.md#удаление-сервера)
