@@ -46,7 +46,7 @@ explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
 .\avp-client.exe enroll
 ```
 
-Клиент показывает команду подключения. Выполните её из PowerShell от имени администратора под той же учётной записью. Чтобы открыть каталог профилей, созданных по приглашению, выполните в PowerShell:
+Клиент показывает полный путь к `client.json` после `Profile ready`. Подставьте этот путь в команду с `-config` выше и выполните её из PowerShell от имени администратора под той же учётной записью. Чтобы открыть каталог профилей, созданных по приглашению, выполните в PowerShell:
 
 ```powershell
 explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\Profiles"

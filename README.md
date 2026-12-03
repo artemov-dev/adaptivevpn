@@ -6,37 +6,209 @@ AdaptiveVPN — VPN для собственного VPS. Клиенты подк
 
 ## Быстрый старт в Windows
 
-1. Выполните команду в обычном PowerShell. Она скачает AdaptiveVPN и Wintun для Windows x64 или ARM64, проверит SHA-256 и распакует комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`.
+### Установите клиент
 
-   ```powershell
-   & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/5c7de210bb5a746c7b165d8a9930759bebd54fe5/scripts/Install-AVPClient.ps1')))
-   ```
+Выполните команду в обычном PowerShell. Она скачает AdaptiveVPN и Wintun для Windows x64 или ARM64, проверит SHA-256 и распакует комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`.
 
-   Дождитесь сообщения `AdaptiveVPN is ready`. [Ручная установка и подробности](docs/CLIENTS.md#установка-в-windows)
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/5c7de210bb5a746c7b165d8a9930759bebd54fe5/scripts/Install-AVPClient.ps1')))
+```
 
-2. Если VPS ещё не настроен, выполните команды в обычном PowerShell. Замените `admin@vpn.example.org` своим SSH-адресом или алиасом. Понадобится клиент OpenSSH в Windows. После успешной настройки команда загрузит список подсетей RU на VPS.
+Дождитесь сообщения `AdaptiveVPN is ready`. [Ручная установка и подробности](docs/CLIENTS.md#установка-в-windows)
 
-   ```powershell
-   Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
-   $target = 'admin@vpn.example.org'
-   $profileDir = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps"
-   .\avp-admin.exe setup -output $profileDir $target
-   if ($LASTEXITCODE -eq 0) {
-       .\avp-admin.exe policy refresh-ru $target
-   }
-   ```
+### Параметры VPS
 
-   Если сервер уже настроен, переходите к подключению с готовым профилем или [одноразовым приглашением](docs/CLIENTS.md#подключение-в-windows).
+Для установки и управления сервером замените `admin@vpn.example.org` своим SSH-адресом или алиасом и выполните этот блок один раз в обычном PowerShell. Остальные команды для VPS выполняйте в том же окне. С готовым профилем или приглашением можно сразу перейти к подключению.
 
-3. Откройте PowerShell от имени администратора под той же учётной записью и запустите клиент. Команда использует профиль из шага 2. Для готового профиля подставьте его путь к `client.json`.
+```powershell
+Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
+$target = 'admin@vpn.example.org'
+$sshPort = 0
+$vpnPort = 443
 
-   ```powershell
-   & "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient\avp-client.exe" -config "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\client.json"
-   ```
+$sshArgs = @()
+if ($sshPort -gt 0) {
+    $sshArgs = @('-p', $sshPort)
+}
+```
 
-   При успешном подключении появится `AdaptiveVPN tunnel active`. Для отключения нажмите `Ctrl+C`.
+`$sshPort = 0` оставляет настройки OpenSSH, включая порт из SSH-алиаса. Для явного порта введите, например, `2222`. `$vpnPort` задаёт входящий UDP-порт при первой установке AdaptiveVPN. Если откроете новое окно для управления VPS, заново выполните этот блок.
 
-[Требования к VPS и настройка через PowerShell](docs/DEPLOYMENT.md#установка-через-powershell) · [Подключение по приглашению](docs/CLIENTS.md#подключение-в-windows)
+| Что у вас есть | Куда перейти |
+| --- | --- |
+| Новый VPS или сервер без AdaptiveVPN | [Установите сервер и создайте профиль](#новый-vps-или-сервер-без-adaptivevpn) |
+| Работающий AdaptiveVPN и профиль `client.json` | [Подключитесь с профилем](#подключение-с-профилем) |
+| Работающий AdaptiveVPN и одноразовая ссылка | [Получите профиль по приглашению](#подключение-по-приглашению) |
+| Работающий AdaptiveVPN и SSH-доступ, но профиля и ссылки нет | [Выпустите приглашение](#как-выпустить-приглашение) |
+| Работающий AdaptiveVPN, без профиля и доступа по SSH | Попросите владельца VPS прислать профиль для вашего устройства или одноразовое приглашение |
+
+### Новый VPS или сервер без AdaptiveVPN
+
+Если VPS ещё нет, создайте его у провайдера. Подойдёт Debian или Ubuntu на AMD64 или ARM64 с публичным IPv4 и доступом к `/dev/net/tun`. Нужны SSH-пользователь с правами `root` или `sudo`, вход по ключу или паролю и доступ сервера к репозиториям пакетов и `ghcr.io`. В правилах провайдера и действующем межсетевом экране VPS разрешите входящий SSH и `443/UDP` для VPN. Если `443/UDP` уже занят, разрешите свободный UDP-порт и укажите его в [параметрах VPS](#параметры-vps).
+
+В PowerShell проверьте наличие `ssh.exe` командой `Get-Command ssh.exe`. Если клиента нет, установите компонент из PowerShell от имени администратора, затем вернитесь к обычному PowerShell. [Установка OpenSSH в Windows](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse)
+
+```powershell
+Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
+```
+
+Проверьте вход с Windows. При первом входе сверьте отпечаток ключа хоста по данным провайдера.
+
+```powershell
+ssh.exe @sshArgs $target
+```
+
+В SSH-сеансе проверьте `/dev/net/tun` командой `ls -l /dev/net/tun`. Если вошли под обычным пользователем, проверьте права через `sudo -v`. Выйдите из SSH командой `exit`.
+
+Вернувшись в PowerShell, выполните установку с заданными параметрами. Если ключ хранится вне стандартных путей OpenSSH, настройте его в SSH-алиасе или передайте `-identity` с путём к ключу перед `$target` в командах `avp-admin.exe`. Если публичный адрес VPN отличается от хоста из SSH-конфигурации, укажите его в `setup` через `-vpn-host`.
+
+```powershell
+$profileDir = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps"
+.\avp-admin.exe setup -ssh-port $sshPort -port $vpnPort -output $profileDir $target
+if ($LASTEXITCODE -eq 0) {
+    .\avp-admin.exe policy refresh-ru -ssh-port $sshPort $target
+}
+```
+
+`setup` установит Docker и Compose при необходимости, запустит сервер и проверит VPN-рукопожатие. После `Setup complete` и успешной загрузки списка RU переходите к подключению с созданным `client.json`. Если setup сохранил профиль, но рукопожатие не прошло, проверьте UDP-порт и повторите те же параметры с тем же каталогом. Для другого VPS выберите отдельный каталог `-output`. [Требования и параметры установки](docs/DEPLOYMENT.md#установка)
+
+### Подключение с профилем
+
+Если профиль выдан администратором, сохраните `client.json`, сертификаты и ключ устройства в одном каталоге. Если профиль пришёл в ZIP, распакуйте весь архив. Чтобы найти уже сохранённые в каталоге AdaptiveVPN профили, выведите полные пути через PowerShell:
+
+```powershell
+Get-ChildItem "$env:LOCALAPPDATA\AdaptiveVPN" -Filter client.json -File -Recurse |
+    Select-Object -ExpandProperty FullName
+```
+
+Откройте PowerShell от имени администратора под той же учётной записью. Пример использует профиль, созданный в разделе про новый VPS. Для профиля от администратора или по приглашению подставьте полный путь к своему `client.json`.
+
+```powershell
+$profile = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\client.json"
+& "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient\avp-client.exe" -config $profile
+```
+
+### Подключение по приглашению
+
+В обычном PowerShell выполните:
+
+```powershell
+Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
+.\avp-client.exe enroll
+```
+
+Вставьте полученную одноразовую ссылку и нажмите `Enter`. Ввод скрыт. Клиент создаст ключ устройства и покажет путь `Profile ready: …\client.json`. Возьмите этот путь для [подключения с профилем](#подключение-с-профилем). Если ссылка истекла или уже использована на другом устройстве, запросите новую.
+
+### Как выпустить приглашение
+
+На работающем VPS нужна версия AdaptiveVPN v0.1.4 или новее с включённой регистрацией. Проверьте состояние сервера из окна PowerShell, в котором задали [параметры VPS](#параметры-vps).
+
+```powershell
+.\avp-admin.exe status -ssh-port $sshPort $target
+```
+
+Если версия сервера ниже v0.1.4, сохраните его данные перед обновлением. Для стандартной установки через Compose используйте `update`. Повторный `setup` заменяет стандартный Compose-файл и может убрать настройки регистрации. [Резервная копия и обновление VPS](docs/DEPLOYMENT.md#обслуживание-и-обновление)
+
+```powershell
+.\avp-admin.exe update -version 0.1.4 -ssh-port $sshPort $target
+.\avp-admin.exe status -ssh-port $sshPort $target
+```
+
+Проверьте RU-политику командой `.\avp-admin.exe policy show -ssh-port $sshPort $target`. Если снимка ещё нет, загрузите его командой `.\avp-admin.exe policy refresh-ru -ssh-port $sshPort $target`. Если `invite create` или `device list` сообщает `enrollment is disabled`, выполните шаги ниже.
+
+<details>
+<summary>Если регистрация по приглашениям на VPS выключена</summary>
+
+После первого `setup` профиль владельца работает сразу. Для выдачи приглашений администратор отдельно включает регистрацию. Подключитесь из того же PowerShell командой `ssh.exe @sshArgs $target`. Выполните команды ниже **на VPS** от `root`. Если вошли как обычный пользователь с правами `sudo`, сначала откройте root-оболочку через `sudo -i`. Этот раздел применяется при первом включении. Если `enrollment` уже настроен, переходите к выдаче ссылки.
+
+Сохраните параметры работающего сервера. Для отката понадобится путь, который выведет команда.
+
+```sh
+cd /var/lib/adaptivevpn
+backup=$(mktemp -d /root/adaptivevpn-before-enrollment.XXXXXX)
+cp -p .env compose.yaml data/server/config.json "$backup/"
+printf '%s\n' "$backup"
+```
+
+Создайте ключ и сертификат промежуточного центра для регистрации.
+
+```sh
+(
+set -e
+cd /var/lib/adaptivevpn
+umask 077
+test ! -e data/server/enrollment.key
+test ! -e data/server/enrollment.pem
+work=$(mktemp -d)
+trap 'rm -f -- "$work/issuer.csr" "$work/issuer.ext"; rmdir -- "$work"' EXIT
+install -d -m 0700 data/enrollment
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out data/server/enrollment.key
+openssl req -new -key data/server/enrollment.key -subj '/CN=AdaptiveVPN enrollment issuer' -out "$work/issuer.csr"
+cat > "$work/issuer.ext" <<'EOF'
+basicConstraints=critical,CA:TRUE,pathlen:0
+keyUsage=critical,keyCertSign,cRLSign
+extendedKeyUsage=clientAuth
+EOF
+openssl x509 -req -in "$work/issuer.csr" -extfile "$work/issuer.ext" \
+  -CA data/pki/client-ca.pem -CAkey data/pki/client-ca.key \
+  -set_serial "0x$(openssl rand -hex 16)" -days 365 -out data/server/enrollment.pem
+install -m 0644 data/pki/server-ca.pem data/server/server-ca.pem
+)
+```
+
+Добавьте в `data/server/config.json` поле `enrollment` верхнего уровня. Отделите его запятой от соседних полей JSON. Проверьте маршруты командой `ip -4 route` и выберите свободную частную подсеть с префиксом от `/24` до `/30` вне этих маршрутов и адресов `devices`. DNS-резолвер должен быть доступен через VPS.
+
+```json
+"enrollment": {
+  "state_dir": "/var/lib/adaptivevpn/enrollment",
+  "issuer_cert_file": "enrollment.pem",
+  "issuer_key_file": "enrollment.key",
+  "server_ca_file": "server-ca.pem",
+  "ipv4_pool": "10.73.1.0/29",
+  "ipv4_dns_servers": ["9.9.9.9"]
+}
+```
+
+В `compose.yaml` добавьте строку в список `services.avp-server.volumes` рядом с существующим томом `./data/server`.
+
+```yaml
+- ./data/enrollment:/var/lib/adaptivevpn/enrollment:rw
+```
+
+Проверьте Compose-конфигурацию и пересоздайте контейнер. На время пересоздания активные сеансы прервутся.
+
+```sh
+docker compose --env-file .env -f compose.yaml config -q && \
+  docker compose --env-file .env -f compose.yaml up -d --force-recreate --wait
+```
+
+Если контейнер не запускается, подставьте в `$backup` ранее сохранённый путь и выполните откат на VPS:
+
+```sh
+cd /var/lib/adaptivevpn
+backup=/root/adaptivevpn-before-enrollment.XXXXXX
+cp -p "$backup/.env" "$backup/compose.yaml" .
+cp -p "$backup/config.json" data/server/config.json
+docker compose --env-file .env -f compose.yaml up -d --force-recreate --pull never --wait
+```
+
+После успешного включения выйдите из root-оболочки и SSH, затем выпустите приглашение с Windows. [Подробности регистрации](docs/DEPLOYMENT.md#приглашения-для-устройств)
+
+</details>
+
+Вернувшись в PowerShell, выпустите приглашение с теми же `$target` и `$sshPort`:
+
+```powershell
+.\avp-admin.exe invite create -name 'Windows' -ttl 30m -ssh-port $sshPort $target
+```
+
+Скопируйте одноразовую ссылку из вывода. Она действует 30 минут. Передайте её получателю лично или [зарегистрируйте своё устройство](#подключение-по-приглашению).
+
+### Проверка подключения
+
+После запуска клиента дождитесь `AdaptiveVPN tunnel active`. Оставьте это окно открытым. Из другого PowerShell проверьте внешний IPv4, например `curl.exe -4 https://api.ipify.org`. Для запроса, который идёт через туннель, внешний адрес должен совпасть с адресом VPS. Адреса из списка RU идут напрямую. [Проверка внешнего IPv4](https://www.ipify.org/)
+
+Для отключения нажмите `Ctrl+C` в окне клиента и проверьте, что интернет снова работает через обычное подключение. Если клиент не подключается, проверьте `status`, UDP-порт VPS и наличие RU-политики. Флаг `-session-only` вместе с `-config` проверяет сессию без изменения маршрутов Windows. [Диагностика подключения](docs/CLIENTS.md#проверка-подключения)
 
 ## Быстрый старт в Linux и WSL
 
