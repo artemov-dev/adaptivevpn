@@ -19,10 +19,10 @@ sudo ./avp-client -config ./avp-profile/client.json
 Откройте обычный PowerShell. Вставьте команду и нажмите `Enter`. Команда работает без входа в GitHub, WSL и прав администратора.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/3c770596df8b6100585caa58137346030c4e4234/scripts/Install-AVPClient.ps1')))
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/5c7de210bb5a746c7b165d8a9930759bebd54fe5/scripts/Install-AVPClient.ps1')))
 ```
 
-Скрипт скачивает выпуск для Windows x64 или ARM64 и Wintun, сверяет SHA-256 и распаковывает комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. После сообщения `AdaptiveVPN is ready` откройте папку клиента. [Код скрипта установки](https://github.com/artemov-dev/adaptivevpn/blob/3c770596df8b6100585caa58137346030c4e4234/scripts/Install-AVPClient.ps1)
+Скрипт скачивает выпуск для Windows x64 или ARM64 и Wintun, сверяет SHA-256 и распаковывает комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. После сообщения `AdaptiveVPN is ready` откройте папку клиента. [Код скрипта установки](https://github.com/artemov-dev/adaptivevpn/blob/5c7de210bb5a746c7b165d8a9930759bebd54fe5/scripts/Install-AVPClient.ps1)
 
 ```powershell
 explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"

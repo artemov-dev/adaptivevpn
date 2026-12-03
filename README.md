@@ -9,7 +9,7 @@ AdaptiveVPN — VPN для собственного VPS. Клиенты подк
 1. Выполните команду в обычном PowerShell. Она скачает AdaptiveVPN и Wintun для Windows x64 или ARM64, проверит SHA-256 и распакует комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`.
 
    ```powershell
-   & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/3c770596df8b6100585caa58137346030c4e4234/scripts/Install-AVPClient.ps1')))
+   & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/5c7de210bb5a746c7b165d8a9930759bebd54fe5/scripts/Install-AVPClient.ps1')))
    ```
 
    Дождитесь сообщения `AdaptiveVPN is ready`. [Ручная установка и подробности](docs/CLIENTS.md#установка-в-windows)
