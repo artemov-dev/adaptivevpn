@@ -52,7 +52,7 @@ go build -o ./bin/ ./cmd/avp-admin ./cmd/avp-client ./cmd/avp-server
 mkdir -p bin
 (
   export GOOS=windows GOARCH=amd64
-  go build -ldflags="-X main.releaseImage=ghcr.io/artemov-dev/avp-server:0.1.5" -o ./bin/avp-admin.exe ./cmd/avp-admin
+  go build -ldflags="-X main.releaseImage=ghcr.io/artemov-dev/avp-server:0.1.6" -o ./bin/avp-admin.exe ./cmd/avp-admin
   go build -o ./bin/avp-client.exe ./cmd/avp-client
   go build -ldflags="-H=windowsgui" -o ./bin/avp-setup.exe ./cmd/avp-setup
 )

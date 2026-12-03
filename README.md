@@ -2,18 +2,16 @@
 
 VPN для собственного VPS. Windows и Android могут направлять трафик к подсетям из списка RU напрямую. На Android администратор также может исключить из VPN отдельные приложения.
 
-[Выпуск v0.1.5 для Windows и Linux](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5) · [Android Preview](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) · [Журнал изменений](CHANGELOG.md)
-
-Команды с сохранённым VPS относятся к готовящемуся выпуску. С v0.1.5 используйте [явный SSH-алиас](docs/DEPLOYMENT.md#ssh-алиас-и-vps-по-умолчанию).
+[Выпуск v0.1.6 для Windows и Linux](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.6) · [Android Preview](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) · [Журнал изменений](CHANGELOG.md)
 
 ## Быстрый старт в Windows
 
 ### Установка инструментов
 
-Выполните в обычном PowerShell.
+Выполните в обычном PowerShell. Если клиент уже установлен, используйте [команду переустановки](docs/CLIENTS.md#обновление-клиента-в-windows).
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1')))
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.6/scripts/Install-AVPClient.ps1')))
 ```
 
 [Переустановка клиента](docs/CLIENTS.md#обновление-клиента-в-windows) · [Удаление клиента](docs/CLIENTS.md#удаление-клиента-в-windows)
@@ -37,7 +35,7 @@ $profileDir = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps"
 avp-admin setup -output $profileDir
 ```
 
-После установки [обновите список подсетей RU](#подсети-ru-и-исключения-android). Для удаления сервера с сохранением резервной копии на VPS используйте `uninstall`. Команда готовится к следующему выпуску. [Удаление сервера](docs/DEPLOYMENT.md#удаление-сервера)
+После установки [обновите список подсетей RU](#подсети-ru-и-исключения-android). Для удаления сервера с сохранением резервной копии на VPS используйте `uninstall`. [Удаление сервера](docs/DEPLOYMENT.md#удаление-сервера)
 
 ```powershell
 avp-admin uninstall
@@ -85,7 +83,7 @@ avp-admin policy list-apps
 avp-admin policy add-app com.example.app
 ```
 
-Подставьте имя пакета Android вместо `com.example.app`. Для `list-apps` нужны `avp-admin` и сервер новее v0.1.5. В v0.1.5 используйте `avp-admin policy show avp-vps`. [Управление правилами](docs/DEPLOYMENT.md#политика-маршрутизации-на-vps)
+Подставьте имя пакета Android вместо `com.example.app`. Для `list-apps` [обновите сервер до v0.1.6](docs/DEPLOYMENT.md#обслуживание-и-обновление). В v0.1.5 используйте `avp-admin policy show avp-vps`. [Управление правилами](docs/DEPLOYMENT.md#политика-маршрутизации-на-vps)
 
 ## Быстрый старт в Linux
 
@@ -102,7 +100,7 @@ avp-admin policy add-app com.example.app
         *) printf '%s\n' 'AdaptiveVPN supports Linux AMD64 and ARM64' >&2; exit 1 ;;
     esac
 
-    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.5
+    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.6
     archive="avp-linux-$arch.tar.gz"
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT
@@ -136,7 +134,7 @@ profile_dir="${XDG_CONFIG_HOME:-$HOME/.config}/adaptivevpn/owner-profiles/vps"
 avp-admin setup -output "$profile_dir"
 ```
 
-После установки [обновите список подсетей RU](#подсети-ru-и-исключения-android-в-linux). Для удаления сервера с сохранением резервной копии на VPS используйте `uninstall`. Команда готовится к следующему выпуску. [Удаление сервера](docs/DEPLOYMENT.md#удаление-сервера)
+После установки [обновите список подсетей RU](#подсети-ru-и-исключения-android-в-linux). Для удаления сервера с сохранением резервной копии на VPS используйте `uninstall`. [Удаление сервера](docs/DEPLOYMENT.md#удаление-сервера)
 
 ```sh
 avp-admin uninstall
@@ -153,7 +151,7 @@ avp-admin invite create -name 'Домашний Linux' -ttl 30m
 
 ### Подключение устройства в Linux
 
-Если у вас одноразовая ссылка, выполните команду от своего пользователя и вставьте ссылку. Для импорта приглашений нужен Linux-клиент новее v0.1.5.
+Если у вас одноразовая ссылка, выполните команду от своего пользователя и вставьте ссылку.
 
 ```sh
 avp-client enroll
@@ -182,7 +180,7 @@ avp-admin policy list-apps
 avp-admin policy add-app com.example.app
 ```
 
-Подставьте имя пакета Android вместо `com.example.app`. Для `list-apps` нужны `avp-admin` и сервер новее v0.1.5. В v0.1.5 используйте `avp-admin policy show avp-vps`. [Управление правилами](docs/DEPLOYMENT.md#политика-маршрутизации-на-vps)
+Подставьте имя пакета Android вместо `com.example.app`. Для `list-apps` [обновите сервер до v0.1.6](docs/DEPLOYMENT.md#обслуживание-и-обновление). В v0.1.5 используйте `avp-admin policy show avp-vps`. [Управление правилами](docs/DEPLOYMENT.md#политика-маршрутизации-на-vps)
 
 ## Справка
 
