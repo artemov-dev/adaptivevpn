@@ -4,16 +4,30 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/netip"
 	"regexp"
 	"strings"
 	"time"
 
 	"adaptivevpn/deployments"
+	"adaptivevpn/internal/config"
 	"adaptivevpn/internal/enrollment"
 	"adaptivevpn/internal/policy"
 )
 
 var releaseVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+func EnableEnrollment(ctx context.Context, opts SSHOptions, pool, dns string, input io.Reader, output, progress io.Writer) error {
+	prefix, err := netip.ParsePrefix(pool)
+	if err != nil || !config.ValidEnrollmentPool(prefix) {
+		return fmt.Errorf("specify a private IPv4 pool with a prefix between /24 and /30")
+	}
+	resolver, err := netip.ParseAddr(dns)
+	if err != nil || !config.IsTunnelIPv4(resolver) || prefix.Contains(resolver) {
+		return fmt.Errorf("specify a usable IPv4 DNS server outside the device pool")
+	}
+	return runManagement(ctx, opts, []string{"invite-enable", deployments.EnableEnrollment, prefix.String(), resolver.String()}, input, output, progress)
+}
 
 func CreateInvitation(ctx context.Context, opts SSHOptions, name string, ttl time.Duration, input io.Reader, output, progress io.Writer) error {
 	if !enrollment.ValidName(name) || ttl < time.Second || ttl > enrollment.MaxTTL {

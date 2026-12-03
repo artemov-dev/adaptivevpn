@@ -32,13 +32,15 @@ func run(args []string) int {
 	action := args[0]
 	var policyCommand string
 	var deviceCommand string
+	var inviteCommand string
 	switch action {
 	case "setup", "status", "logs", "start", "stop", "restart", "update":
 	case "invite":
-		if len(args) < 2 || args[1] != "create" {
+		if len(args) < 2 || (args[1] != "create" && args[1] != "enable") {
 			usage()
 			return 2
 		}
+		inviteCommand = args[1]
 		args = args[1:]
 	case "device":
 		if len(args) < 2 || (args[1] != "list" && args[1] != "revoke") {
@@ -66,6 +68,7 @@ func run(args []string) int {
 	var version string
 	var inviteName string
 	var inviteQR string
+	var enrollmentPool string
 	var pauseOnError bool
 	var deviceID string
 	inviteTTL := enrollment.DefaultTTL
@@ -77,10 +80,14 @@ func run(args []string) int {
 	if action == "update" {
 		flags.StringVar(&version, "version", "", "server release version, for example 0.1.1")
 	}
-	if action == "invite" {
+	if inviteCommand == "create" {
 		flags.StringVar(&inviteName, "name", "", "device name")
 		flags.DurationVar(&inviteTTL, "ttl", enrollment.DefaultTTL, "invitation validity")
 		flags.StringVar(&inviteQR, "qr", "", "save the invitation as a new PNG file instead of printing it")
+	}
+	if inviteCommand == "enable" {
+		flags.StringVar(&enrollmentPool, "pool", "10.73.1.0/29", "private IPv4 device pool")
+		flags.StringVar(&opts.DNS, "dns", "9.9.9.9", "IPv4 DNS server for invited devices")
 	}
 	if deviceCommand == "revoke" {
 		flags.StringVar(&deviceID, "id", "", "full certificate SHA-256 ID from device list")
@@ -101,7 +108,14 @@ func run(args []string) int {
 	opts.Destination = flags.Arg(0)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if action == "invite" {
+	if inviteCommand == "enable" {
+		if err := setup.EnableEnrollment(ctx, opts.SSHOptions, enrollmentPool, opts.DNS, os.Stdin, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "avp-admin:", err)
+			return 1
+		}
+		return 0
+	}
+	if inviteCommand == "create" {
 		var captured bytes.Buffer
 		var output io.Writer = os.Stdout
 		if inviteQR != "" {
@@ -192,6 +206,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "Usage: avp-admin {setup|status|logs|start|stop|restart|update} [options] [user@]host")
 	fmt.Fprintln(os.Stderr, "       avp-admin policy {show|refresh-ru|add-app|remove-app|enable-refresh|disable-refresh} [SSH options] [user@]host [date or package]")
 	fmt.Fprintln(os.Stderr, "       avp-admin invite create -name <device> [-ttl 30m] [-qr invitation.png] [SSH options] [user@]host")
+	fmt.Fprintln(os.Stderr, "       avp-admin invite enable [-pool 10.73.1.0/29] [-dns 9.9.9.9] [SSH options] [user@]host")
 	fmt.Fprintln(os.Stderr, "       avp-admin device list [SSH options] [user@]host")
 	fmt.Fprintln(os.Stderr, "       avp-admin device revoke -id <device ID> [SSH options] [user@]host")
 }
