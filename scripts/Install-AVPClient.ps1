@@ -24,7 +24,7 @@
     }
 
     $api = 'https://api.github.com/repos/artemov-dev/adaptivevpn'
-    $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.4" -UseBasicParsing
+    $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.5" -UseBasicParsing
     $package = "avp-windows-$architecture.zip"
     $asset = $release.assets | Where-Object { $_.name -eq $package }
     if (-not $asset -or $asset.digest -notmatch '^sha256:[0-9a-f]{64}$') {

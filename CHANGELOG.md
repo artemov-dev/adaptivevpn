@@ -4,6 +4,8 @@
 
 ## Не выпущено
 
+## [0.1.5] — 2026-12-03
+
 ### Добавлено
 
 - Установка клиента для Windows одной командой PowerShell. Она скачивает публичный выпуск AdaptiveVPN и Wintun, сверяет SHA-256 и распаковывает комплект в каталог пользователя без входа в GitHub.
@@ -62,6 +64,7 @@
 - Применение маршрутов и DNS на клиенте Linux, блокировка прямого IPv6 и возврат сетевых настроек после завершения основного процесса.
 - Установка сервера на VPS через `avp-admin setup` по SSH и публикация серверного образа для Linux AMD64 и ARM64.
 
+[0.1.5]: https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5
 [0.1.4]: https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4
 [0.1.3]: https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.3
 [0.1.2]: https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.2

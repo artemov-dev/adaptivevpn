@@ -8,7 +8,7 @@
 
 ## Установка
 
-На управляющем компьютере распакуйте архив для Linux из выпуска v0.1.4. Используйте Linux или WSL. Релизный `avp-admin` уже содержит digest своего образа. [Архивы и контрольные суммы](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4)
+На управляющем компьютере распакуйте архив для Linux из выпуска v0.1.5. Используйте Linux или WSL. Релизный `avp-admin` уже содержит digest своего образа. [Архивы и контрольные суммы](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5)
 
 ```sh
 ./avp-admin setup admin@vpn.example.org
@@ -31,7 +31,7 @@
 При сборке `avp-admin` из исходников задайте `-image` с конкретным тегом или digest. Для проверки ещё не выпущенных возможностей используйте образ из соответствующей сборки.
 
 ```sh
-./avp-admin setup -image ghcr.io/artemov-dev/avp-server:0.1.4 admin@vpn.example.org
+./avp-admin setup -image ghcr.io/artemov-dev/avp-server:0.1.5 admin@vpn.example.org
 ```
 
 Профиль сохраняется на управляющем компьютере. Закрытый ключ устройства создаётся локально, по SSH передаётся запрос на сертификат. [Как подключить устройство](CLIENTS.md)
@@ -86,10 +86,10 @@ explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles"
 
 Также доступны `stop` и `start`. `status` показывает версию и состояние контейнера. `logs` выводит последние 80 строк.
 
-Для обновления с v0.1.3 до v0.1.4 выполните:
+Для обновления существующего VPS до v0.1.5 выполните:
 
 ```sh
-./avp-admin update -version 0.1.4 admin@vpn.example.org
+./avp-admin update -version 0.1.5 admin@vpn.example.org
 ```
 
 `update` использует реестр текущей установки, фиксирует digest новой версии и сохраняет порт и данные. На время пересоздания контейнера активные сессии прерываются. Если новый контейнер не запускается, команда возвращает прежний образ. После обновления проверьте `status` и подключитесь существующим профилем.
@@ -121,7 +121,7 @@ explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles"
 
 ### Включение регистрации через avp-admin
 
-В сборках с `invite enable` включите регистрацию с компьютера владельца через OpenSSH. На VPS нужен работающий сервер v0.1.4 или новее, стандартное подключение каталога `data/server` в Compose и Python 3. При необходимости установите пакет `python3-minimal` на VPS. В PowerShell используйте `$target` и `$sshPort` из [параметров VPS](../README.md#параметры-vps).
+В `avp-admin` v0.1.5 включите регистрацию с компьютера владельца через OpenSSH. На VPS нужен работающий сервер v0.1.4 или новее, стандартное подключение каталога `data/server` в Compose и Python 3. При необходимости установите пакет `python3-minimal` на VPS. В PowerShell используйте `$target` и `$sshPort` из [параметров VPS](../README.md#параметры-vps).
 
 ```powershell
 .\avp-admin.exe invite enable -ssh-port $sshPort $target
