@@ -14,11 +14,21 @@ compiler=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
+zxing_version=3.5.3
+zxing_sha256=8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82
+zxing=${AVP_ZXING_JAR:-$work/zxing-core.jar}
+if [[ -z ${AVP_ZXING_JAR:-} ]]; then
+    curl --fail --silent --show-error --location \
+        "https://repo.maven.apache.org/maven2/com/google/zxing/core/$zxing_version/core-$zxing_version.jar" \
+        -o "$zxing"
+fi
+printf '%s  %s\n' "$zxing_sha256" "$zxing" | sha256sum --check --status
+
 mkdir -p "$work/classes" "$work/dex" "$work/lib/"{x86_64,arm64-v8a} "$(dirname -- "$apk")"
 apk=$(realpath -m -- "$apk")
-find "$source_dir/src" -name '*.java' -print0 | xargs -0 javac --release 8 -cp "$android_jar" -d "$work/classes"
+find "$source_dir/src" -name '*.java' -print0 | xargs -0 javac --release 8 -cp "$android_jar:$zxing" -d "$work/classes"
 jar cf "$work/classes.jar" -C "$work/classes" .
-"$tools/d8" --min-api 33 --lib "$android_jar" --output "$work/dex" "$work/classes.jar"
+"$tools/d8" --min-api 33 --lib "$android_jar" --output "$work/dex" "$work/classes.jar" "$zxing"
 (
     cd -- "$repo"
     CGO_ENABLED=1 GOOS=android GOARCH=amd64 CC="$compiler/x86_64-linux-android33-clang" \
@@ -26,7 +36,8 @@ jar cf "$work/classes.jar" -C "$work/classes" .
     CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$compiler/aarch64-linux-android33-clang" \
         go build -trimpath -buildmode=c-shared -o "$work/lib/arm64-v8a/libavp.so" ./cmd/avp-android
 )
-"$tools/aapt2" link -I "$android_jar" --manifest "$source_dir/AndroidManifest.xml" -o "$work/app.apk"
+"$tools/aapt2" link -I "$android_jar" --manifest "$source_dir/AndroidManifest.xml" \
+    -A "$source_dir/assets" -o "$work/app.apk"
 (
     cd -- "$work"
     zip -q -j app.apk dex/classes.dex

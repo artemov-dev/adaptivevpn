@@ -36,16 +36,14 @@ func checkPolicy(ctx context.Context, profile config.Client, cachePath string, s
 			return policy.Document{}, false, ctx.Err()
 		}
 		if cacheErr != nil {
-			return policy.Document{}, false, fmt.Errorf("policy unavailable and no valid cache: %w", errors.Join(err, cacheErr))
+			return policy.Document{}, false, temporary(fmt.Errorf("policy unavailable and no valid cache: %w", errors.Join(err, cacheErr)))
 		}
 		return cached, true, nil
 	}
 
 	requestCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	endpoint := *profile.Endpoint
-	endpoint.Path, endpoint.RawPath = policy.Path, ""
-	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint.String(), nil)
+	request, err := policyRequest(requestCtx, *profile.Endpoint)
 	if err != nil {
 		return policy.Document{}, false, err
 	}
@@ -55,7 +53,7 @@ func checkPolicy(ctx context.Context, profile config.Client, cachePath string, s
 	}
 	if socket != nil {
 		transport.Dial = func(ctx context.Context, _ string, tlsConfig *tls.Config, quicConfig *quic.Config) (*quic.Conn, error) {
-			remote, err := resolveEndpoint(ctx, &endpoint, true)
+			remote, err := resolveEndpoint(ctx, profile.Endpoint, true)
 			if err != nil {
 				return nil, err
 			}
@@ -101,8 +99,8 @@ func checkPolicy(ctx context.Context, profile config.Client, cachePath string, s
 		return policy.Document{}, false, err
 	}
 	if cacheErr == nil {
-		if doc.Revision < cached.Revision || (doc.Revision == cached.Revision && !doc.SameRules(cached)) {
-			return policy.Document{}, false, errors.New("policy server returned an older or conflicting revision")
+		if err := validatePolicyAdvance(cached, doc); err != nil {
+			return policy.Document{}, false, err
 		}
 		if doc.Revision == cached.Revision {
 			return doc, false, nil
@@ -114,4 +112,16 @@ func checkPolicy(ctx context.Context, profile config.Client, cachePath string, s
 		}
 	}
 	return doc, false, nil
+}
+
+func policyRequest(ctx context.Context, endpoint url.URL) (*http.Request, error) {
+	endpoint.Path, endpoint.RawPath = policy.Path, ""
+	return http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+}
+
+func validatePolicyAdvance(current, next policy.Document) error {
+	if next.Revision < current.Revision || (next.Revision == current.Revision && !next.SameRules(current)) {
+		return errors.New("policy server returned an older or conflicting revision")
+	}
+	return nil
 }

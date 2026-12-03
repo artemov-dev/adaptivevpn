@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"net/url"
 
 	masque "github.com/quic-go/connect-ip-go"
 	"github.com/quic-go/quic-go"
@@ -14,14 +15,27 @@ import (
 const minimumQUICPacketSize = 1200
 
 var defaultRoute = masque.IPRoute{StartIP: netip.IPv4Unspecified(), EndIP: netip.AddrFrom4([4]byte{255, 255, 255, 255})}
-var errIdleTimeout = errors.New("CONNECT-IP session timed out waiting for the peer")
+var errIdleTimeout = temporary(errors.New("CONNECT-IP session timed out waiting for the peer"))
+
+type temporaryError struct{ error }
+
+func (e temporaryError) Unwrap() error { return e.error }
+
+func temporary(err error) error { return temporaryError{err} }
+
+func IsTemporary(err error) bool {
+	_, marked := errors.AsType[temporaryError](err)
+	return marked || errors.Is(err, context.DeadlineExceeded)
+}
 
 type Session struct {
 	Address netip.Prefix
 	Remote  netip.AddrPort
 
-	conn *masque.Conn
-	quic *quic.Conn
+	conn     *masque.Conn
+	quic     *quic.Conn
+	http     *http3.ClientConn
+	endpoint url.URL
 }
 
 func (s *Session) ReadPacket(buf []byte) (int, error) {
@@ -67,7 +81,7 @@ func (s *Session) sessionError(err error) error {
 		(errors.As(err, &httpErr) && httpErr.ErrorCode == http3.ErrCodeNoError) {
 		return io.EOF
 	}
-	return errors.New("CONNECT-IP session interrupted")
+	return temporary(errors.New("CONNECT-IP session interrupted"))
 }
 
 func (s *Session) Close() error {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -13,9 +14,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"adaptivevpn/internal/config"
+	"adaptivevpn/internal/enrollment"
 	"adaptivevpn/internal/policy"
+	"adaptivevpn/internal/reconnect"
 	"adaptivevpn/internal/transport/connectip"
 	"adaptivevpn/internal/tunnel"
 	"adaptivevpn/internal/windowsnet"
@@ -23,6 +27,17 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "enroll" {
+		if len(os.Args) != 2 {
+			fmt.Fprintln(os.Stderr, "Usage: avp-client enroll (reads the invitation from the console or standard input)")
+			os.Exit(2)
+		}
+		if err := enroll(); err != nil {
+			fmt.Fprintln(os.Stderr, "avp-client:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	path := flag.String("config", "", "path to the client JSON profile")
 	sessionOnly := flag.Bool("session-only", false, "test CONNECT-IP without configuring the network")
 	policyCache := flag.String("policy-cache", "", "check policy delivery using a cache file dedicated to this profile")
@@ -42,6 +57,45 @@ func main() {
 		fmt.Fprintln(os.Stderr, "avp-client:", err)
 		os.Exit(1)
 	}
+}
+
+func enroll() error {
+	folder, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+	if err != nil {
+		return fmt.Errorf("locate the Windows user profile: %w", err)
+	}
+	link, err := readInvitation()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	path, err := enrollment.Import(ctx, link, filepath.Join(folder, "AdaptiveVPN", "Profiles"))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Profile ready: %s\n", path)
+	fmt.Printf("Connect from an elevated terminal: avp-client -config \"%s\"\n", path)
+	return nil
+}
+
+func readInvitation() (string, error) {
+	handle := windows.Handle(os.Stdin.Fd())
+	var mode uint32
+	if windows.GetConsoleMode(handle, &mode) == nil {
+		if err := windows.SetConsoleMode(handle, mode&^windows.ENABLE_ECHO_INPUT); err != nil {
+			return "", errors.New("cannot hide the invitation in the console")
+		}
+		defer windows.SetConsoleMode(handle, mode)
+		fmt.Fprint(os.Stderr, "Paste the AdaptiveVPN invitation and press Enter: ")
+		defer fmt.Fprintln(os.Stderr)
+	}
+	reader := bufio.NewReader(io.LimitReader(os.Stdin, enrollment.MaxLinkLength+3))
+	link, err := reader.ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", errors.New("could not read the invitation")
+	}
+	return link, nil
 }
 
 func run(path string, sessionOnly bool, policyCache string, worker bool) error {
@@ -117,8 +171,30 @@ func runWorker(ctx context.Context, path string) (err error) {
 	if err != nil {
 		return err
 	}
+	guard, err := windowsnet.BlockOutboundIPv6()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cleanup := guard.Close(); cleanup != nil {
+			err = fmt.Errorf("release the IPv6 firewall session: %w", cleanup)
+		}
+	}()
 	cache := path + ".policy.json"
-	doc, cached, err := connectip.CheckPolicy(ctx, profile, cache, nil)
+	return reconnect.Run(ctx, func(ctx context.Context, ready func()) error {
+		return runAttempt(ctx, profile, cache, ready)
+	}, func(delay time.Duration) {
+		fmt.Printf("AdaptiveVPN reconnecting in %s\n", delay)
+	})
+}
+
+func runAttempt(ctx context.Context, profile config.Client, cache string, ready func()) (err error) {
+	policySocket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+	if err != nil {
+		return fmt.Errorf("open the routing policy socket: %w", err)
+	}
+	doc, cached, err := connectip.CheckPolicy(ctx, profile, cache, policySocket)
+	policySocket.Close()
 	if err != nil {
 		return err
 	}
@@ -136,12 +212,19 @@ func runWorker(ctx context.Context, path string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer func() { joinCleanup(&err, device.Destroy()) }()
 	network, err := device.Configure(ctx, profile, doc, session.Address, session.Remote.Addr())
+	defer func() {
+		var routeErr error
+		if network != nil {
+			routeErr = network.Close()
+		}
+		if cleanup := errors.Join(routeErr, device.Destroy()); cleanup != nil {
+			err = fmt.Errorf("restore Windows networking: %w", cleanup)
+		}
+	}()
 	if err != nil {
 		return err
 	}
-	defer func() { joinCleanup(&err, network.Close()) }()
 	if !cached {
 		if err := policy.Write(cache, doc); err != nil {
 			return fmt.Errorf("save the applied policy: %w", err)
@@ -149,14 +232,24 @@ func runWorker(ctx context.Context, path string) (err error) {
 	}
 	printPolicy(doc, cached)
 	fmt.Printf("AdaptiveVPN tunnel active, IPv4 %s\n", session.Address)
-	return tunnel.RunClient(ctx, device, session)
-}
-
-func joinCleanup(err *error, cleanup error) {
-	if cleanup == nil {
-		return
+	ready()
+	attempt, stop := reconnect.WatchNetwork(ctx, network.Changed)
+	defer stop()
+	relay, stopPolicy := session.WatchPolicy(attempt, doc, cached, cache, network.ApplyPolicy, func(active policy.Document, err error) {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "AdaptiveVPN kept policy revision %d: %v\n", active.Revision, err)
+			return
+		}
+		printPolicy(active, false)
+	})
+	err = tunnel.RunClient(relay, device, session)
+	if policyErr := stopPolicy(); policyErr != nil {
+		return policyErr
 	}
-	*err = errors.Join(*err, cleanup)
+	if err == nil && errors.Is(context.Cause(attempt), reconnect.ErrNetworkChanged) {
+		return reconnect.ErrNetworkChanged
+	}
+	return err
 }
 
 func runDiagnostic(ctx context.Context, path string, policyCache string) error {

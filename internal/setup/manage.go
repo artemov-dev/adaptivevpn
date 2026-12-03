@@ -9,10 +9,33 @@ import (
 	"time"
 
 	"adaptivevpn/deployments"
+	"adaptivevpn/internal/enrollment"
 	"adaptivevpn/internal/policy"
 )
 
 var releaseVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+func CreateInvitation(ctx context.Context, opts SSHOptions, name string, ttl time.Duration, input io.Reader, output, progress io.Writer) error {
+	if !enrollment.ValidName(name) || ttl < time.Second || ttl > enrollment.MaxTTL {
+		return fmt.Errorf("specify a printable device name and a lifetime between 1 second and 24 hours")
+	}
+	return runManagement(ctx, opts, []string{"invite", name, ttl.String()}, input, output, progress)
+}
+
+func ManageDevices(ctx context.Context, opts SSHOptions, action, id string, input io.Reader, output, progress io.Writer) error {
+	args := []string{"device", action}
+	switch action {
+	case "list":
+	case "revoke":
+		if !enrollment.ValidDeviceID(id) {
+			return fmt.Errorf("specify the full 64-digit device ID from device list")
+		}
+		args = append(args, id)
+	default:
+		return fmt.Errorf("unknown device command %q", action)
+	}
+	return runManagement(ctx, opts, args, input, output, progress)
+}
 
 // Manage operates on the Compose project installed by Run, using the same
 // remote lock so it cannot change the service during setup.

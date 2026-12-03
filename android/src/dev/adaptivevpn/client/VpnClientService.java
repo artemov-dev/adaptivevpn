@@ -5,7 +5,9 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
 import android.net.IpPrefix;
+import android.net.Network;
 import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
@@ -22,6 +24,7 @@ public final class VpnClientService extends VpnService {
     private static volatile boolean busy;
     private static volatile String status = "VPN отключён";
     private ParcelFileDescriptor stopSignal;
+    private ParcelFileDescriptor tunnel;
     private boolean stopping;
 
     static {
@@ -89,6 +92,7 @@ public final class VpnClientService extends VpnService {
 
     private synchronized void finishConnection(String error) {
         closeStopSignal();
+        closeTunnel();
         if (error == null || stopping) {
             status = "VPN отключён";
             Log.i(TAG, "STOPPED");
@@ -100,6 +104,17 @@ public final class VpnClientService extends VpnService {
         busy = false;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
+    }
+
+    private void closeTunnel() {
+        if (tunnel != null) {
+            try {
+                tunnel.close();
+            } catch (IOException error) {
+                Log.w(TAG, "Could not close the VPN interface");
+            }
+            tunnel = null;
+        }
     }
 
     private void closeStopSignal() {
@@ -129,6 +144,12 @@ public final class VpnClientService extends VpnService {
         return protect(fd);
     }
 
+    private long networkHandle() {
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        Network network = manager.getActiveNetwork();
+        return network == null ? 0 : network.getNetworkHandle();
+    }
+
     private synchronized int establishTunnel(String encoded) {
         if (stopping) {
             return -1;
@@ -140,6 +161,8 @@ public final class VpnClientService extends VpnService {
                     .setMtu(settings.getInt("mtu"))
                     .addAddress(settings.getString("address"), 32)
                     .addRoute("0.0.0.0", 0);
+            // The service needs the physical default network for DNS and recovery.
+            builder.addDisallowedApplication(getPackageName());
             JSONArray direct = settings.getJSONArray("direct");
             for (int i = 0; i < direct.length(); i++) {
                 String[] prefix = direct.getString(i).split("/", 2);
@@ -155,17 +178,38 @@ public final class VpnClientService extends VpnService {
             JSONArray excluded = settings.getJSONArray("excluded");
             for (int i = 0; i < excluded.length(); i++) {
                 try {
-                    builder.addDisallowedApplication(excluded.getString(i));
+                    String app = excluded.getString(i);
+                    if (!getPackageName().equals(app)) {
+                        builder.addDisallowedApplication(app);
+                    }
                 } catch (PackageManager.NameNotFoundException absent) {
                     // This device need not have all apps from the owner's list.
                 }
             }
-            try (ParcelFileDescriptor descriptor = builder.establish()) {
-                return descriptor == null ? -1 : descriptor.detachFd();
+            // Keep the IPv4-only VPN established while Go replaces its QUIC session.
+            // Android blocks unconfigured IPv6 for the apps covered by this VPN.
+            ParcelFileDescriptor descriptor = builder.establish();
+            if (descriptor == null) {
+                return -1;
+            }
+            closeTunnel();
+            tunnel = descriptor;
+            try {
+                return descriptor.dup().detachFd();
+            } catch (IOException error) {
+                Log.e(TAG, "Could not duplicate the new VPN interface", error);
+                return -2;
             }
         } catch (Exception error) {
             Log.e(TAG, "Could not apply the VPN network settings", error);
             return -1;
+        }
+    }
+
+    private synchronized void reconnecting() {
+        if (!stopping) {
+            status = "Переподключение VPN…";
+            Log.i(TAG, "RECONNECTING");
         }
     }
 
@@ -174,6 +218,14 @@ public final class VpnClientService extends VpnService {
             String version = Long.toUnsignedString(revision);
             status = "VPN подключён · политика " + version + (cached ? " из кэша" : "");
             Log.i(TAG, "CONNECTED policy=" + version + " source=" + (cached ? "cache" : "server"));
+        }
+    }
+
+    private synchronized void policyUpdated(long revision, boolean failed) {
+        if (!stopping) {
+            String version = Long.toUnsignedString(revision);
+            status = "VPN подключён · политика " + version + (failed ? " · ошибка обновления" : "");
+            Log.i(TAG, (failed ? "POLICY_RETAINED " : "POLICY_APPLIED ") + version);
         }
     }
 }

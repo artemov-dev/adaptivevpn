@@ -92,7 +92,11 @@ func ActivateServer(profile config.Server) (*Network, error) {
 	for _, address := range profile.Devices {
 		devices = append(devices, address)
 	}
-	return activate(serverTUN, networkSetup{Devices: devices})
+	setup := networkSetup{Devices: devices}
+	if profile.Enrollment != nil {
+		setup.Pool = profile.Enrollment.IPv4Pool
+	}
+	return activate(serverTUN, setup)
 }
 
 func (n *networkChanges) configureServer(setup networkSetup) error {
@@ -121,6 +125,11 @@ func (n *networkChanges) configureServer(setup networkSetup) error {
 			return err
 		}
 	}
+	if setup.Pool.IsValid() {
+		if err := checkPoolRoute(setup.Pool); err != nil {
+			return err
+		}
+	}
 	if err := bringUp(serverTUN, config.DefaultMTU); err != nil {
 		return err
 	}
@@ -143,6 +152,33 @@ add rule inet avp_server postrouting meta nfproto ipv4 iifname %q oifname %q mas
 	for _, addr := range setup.Devices {
 		if err := ip("-4", "route", "add", addr.String()+"/32", "dev", serverTUN); err != nil {
 			return err
+		}
+	}
+	if setup.Pool.IsValid() {
+		return ip("-4", "route", "add", setup.Pool.String(), "dev", serverTUN)
+	}
+	return nil
+}
+
+func checkPoolRoute(pool netip.Prefix) error {
+	var routes []route
+	if err := ipJSON(&routes, "-4", "route", "show", "table", "all"); err != nil {
+		return err
+	}
+	for _, row := range routes {
+		if row.Destination == "default" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(row.Destination)
+		if err != nil {
+			address, err := netip.ParseAddr(row.Destination)
+			if err != nil || !address.Is4() {
+				return errors.New("could not check for existing routes to the enrollment pool")
+			}
+			prefix = netip.PrefixFrom(address, 32)
+		}
+		if pool.Overlaps(prefix) {
+			return fmt.Errorf("enrollment pool %s overlaps an existing IPv4 route", pool)
 		}
 	}
 	return nil

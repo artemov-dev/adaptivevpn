@@ -2,7 +2,7 @@
 
 [CmdletBinding()]
 param(
-    [string] $PipeName = 'AdaptiveVPN-Receiver-Serial',
+    [Parameter(Mandatory)] [ValidateNotNullOrEmpty()] [string] $PipeName,
     [string[]] $Command = @(),
     [ValidateRange(1, 180)] [int] $TimeoutSeconds = 30
 )

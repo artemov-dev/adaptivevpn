@@ -22,6 +22,7 @@ import (
 
 const (
 	TunnelPath = "/avp/v1/connect-ip"
+	EnrollPath = "/v1/enroll"
 	DefaultMTU = 1150
 )
 
@@ -38,6 +39,16 @@ type Server struct {
 	TLS        *tls.Config
 	Devices    map[[sha256.Size]byte]netip.Addr
 	PolicyPath string
+	Enrollment *Enrollment
+}
+
+type Enrollment struct {
+	StateDir       string       `json:"state_dir"`
+	IssuerCert     string       `json:"issuer_cert_file"`
+	IssuerKey      string       `json:"issuer_key_file"`
+	ServerCA       string       `json:"server_ca_file"`
+	IPv4Pool       netip.Prefix `json:"ipv4_pool"`
+	IPv4DNSServers []netip.Addr `json:"ipv4_dns_servers"`
 }
 
 func LoadClient(path string) (Client, error) {
@@ -53,7 +64,7 @@ func LoadClient(path string) (Client, error) {
 	if err := readJSON(path, &raw); err != nil {
 		return Client{}, err
 	}
-	endpoint, err := parseEndpoint(raw.SchemaVersion, raw.Endpoint)
+	endpoint, err := ParseEndpoint(raw.SchemaVersion, raw.Endpoint)
 	if err != nil {
 		return Client{}, err
 	}
@@ -88,12 +99,13 @@ func LoadClient(path string) (Client, error) {
 
 func LoadServer(path string) (Server, error) {
 	var raw struct {
-		SchemaVersion  int    `json:"schema_version"`
-		Endpoint       string `json:"endpoint"`
-		Listen         string `json:"listen"`
-		ServerCertFile string `json:"server_cert_file"`
-		ServerKeyFile  string `json:"server_key_file"`
-		ClientCAFile   string `json:"client_ca_file"`
+		SchemaVersion  int         `json:"schema_version"`
+		Endpoint       string      `json:"endpoint"`
+		Listen         string      `json:"listen"`
+		ServerCertFile string      `json:"server_cert_file"`
+		ServerKeyFile  string      `json:"server_key_file"`
+		ClientCAFile   string      `json:"client_ca_file"`
+		Enrollment     *Enrollment `json:"enrollment"`
 		Devices        []struct {
 			Fingerprint string     `json:"certificate_sha256"`
 			IPv4        netip.Addr `json:"ipv4"`
@@ -102,7 +114,7 @@ func LoadServer(path string) (Server, error) {
 	if err := readJSON(path, &raw); err != nil {
 		return Server{}, err
 	}
-	endpoint, err := parseEndpoint(raw.SchemaVersion, raw.Endpoint)
+	endpoint, err := ParseEndpoint(raw.SchemaVersion, raw.Endpoint)
 	if err != nil {
 		return Server{}, err
 	}
@@ -135,6 +147,33 @@ func LoadServer(path string) (Server, error) {
 		devices[fingerprint] = device.IPv4
 		used[device.IPv4] = true
 	}
+	if e := raw.Enrollment; e != nil {
+		if !ValidEnrollmentPool(e.IPv4Pool) {
+			return Server{}, errors.New("enrollment requires a private IPv4 pool between /24 and /30")
+		}
+		for addr := range used {
+			if e.IPv4Pool.Contains(addr) {
+				return Server{}, errors.New("enrollment IPv4 pool overlaps a configured device")
+			}
+		}
+		for _, pathField := range []*string{&e.StateDir, &e.IssuerCert, &e.IssuerKey, &e.ServerCA} {
+			if *pathField == "" {
+				return Server{}, errors.New("enrollment requires state, issuer certificate, issuer key and server CA paths")
+			}
+			if !filepath.IsAbs(*pathField) {
+				*pathField = filepath.Join(filepath.Dir(path), *pathField)
+			}
+		}
+		if len(e.IPv4DNSServers) == 0 || len(e.IPv4DNSServers) > 4 {
+			return Server{}, errors.New("enrollment requires one to four IPv4 DNS servers")
+		}
+		endpointIP, _ := netip.ParseAddr(endpoint.Hostname())
+		for _, addr := range e.IPv4DNSServers {
+			if !IsTunnelIPv4(addr) || addr == endpointIP || e.IPv4Pool.Contains(addr) {
+				return Server{}, errors.New("invalid enrollment IPv4 DNS server")
+			}
+		}
+	}
 	cert, roots, err := loadTLSFiles(path, raw.ServerCertFile, raw.ServerKeyFile, raw.ClientCAFile)
 	if err != nil {
 		return Server{}, err
@@ -151,14 +190,20 @@ func LoadServer(path string) (Server, error) {
 		},
 		Devices:    devices,
 		PolicyPath: filepath.Join(filepath.Dir(path), policy.Directory, policy.Filename),
+		Enrollment: raw.Enrollment,
 	}, nil
+}
+
+func ValidEnrollmentPool(pool netip.Prefix) bool {
+	return pool.Addr().Is4() && pool == pool.Masked() && pool.Addr().IsPrivate() &&
+		pool.Bits() >= 24 && pool.Bits() <= 30
 }
 
 func IsTunnelIPv4(addr netip.Addr) bool {
 	return addr.Is4() && addr.IsGlobalUnicast() && addr.As4()[0] < 224 && addr.As4()[0] != 0
 }
 
-func parseEndpoint(version int, raw string) (*url.URL, error) {
+func ParseEndpoint(version int, raw string) (*url.URL, error) {
 	if version != 1 {
 		return nil, errors.New("schema_version must be 1")
 	}

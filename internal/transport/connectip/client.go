@@ -58,11 +58,14 @@ func Dial(ctx context.Context, profile config.Client, socket net.PacketConn) (*S
 		}
 	}()
 
-	transport := &masque.Transport{}
-	client, err := transport.NewClientConn(qconn)
-	if err != nil {
+	datagrams := qconn.ConnectionState().SupportsDatagrams
+	if !datagrams.Local || !datagrams.Remote {
 		return nil, errors.New("server did not negotiate QUIC datagrams")
 	}
+	httpTransport := &http3.Transport{EnableDatagrams: true}
+	session.http = httpTransport.NewClientConn(qconn)
+	session.endpoint = *profile.Endpoint
+	client := masque.NewClientConn(session.http)
 	req, err := masque.NewRequest(setup, endpoint)
 	if err != nil {
 		return nil, errors.New("cannot create CONNECT-IP request")
@@ -110,7 +113,7 @@ func resolveEndpoint(ctx context.Context, endpoint *url.URL, ipv4Only bool) (net
 		if ctx.Err() != nil {
 			return netip.AddrPort{}, ctx.Err()
 		}
-		return netip.AddrPort{}, errors.New("could not resolve the VPN server address")
+		return netip.AddrPort{}, temporary(errors.New("could not resolve the VPN server address"))
 	}
 	ip := addresses[0].Unmap()
 	for _, candidate := range addresses {
@@ -138,22 +141,27 @@ func setupError(ctx context.Context, resp *http.Response, err error) error {
 		case http.StatusForbidden:
 			return errors.New("device is not authorized (HTTP 403)")
 		case http.StatusConflict:
-			return errors.New("device already has an active session (HTTP 409)")
+			return temporary(errors.New("device already has an active session (HTTP 409)"))
 		default:
-			return fmt.Errorf("server rejected CONNECT-IP (HTTP %d)", resp.StatusCode)
+			err := fmt.Errorf("server rejected CONNECT-IP (HTTP %d)", resp.StatusCode)
+			if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+				return temporary(err)
+			}
+			return err
 		}
 	}
 	var verify *tls.CertificateVerificationError
 	if errors.As(err, &verify) {
 		return errors.New("server certificate verification failed")
 	}
+	var alert tls.AlertError
 	var transport *quic.TransportError
-	if errors.As(err, &transport) && transport.ErrorCode.IsCryptoError() {
+	if errors.As(err, &alert) || (errors.As(err, &transport) && transport.ErrorCode.IsCryptoError()) {
 		return errors.New("TLS authentication failed")
 	}
 	var network net.Error
 	if errors.As(err, &network) && network.Timeout() {
-		return errors.New("QUIC connection timed out")
+		return temporary(errors.New("QUIC connection timed out"))
 	}
-	return errors.New("could not establish the CONNECT-IP session")
+	return temporary(errors.New("could not establish the CONNECT-IP session"))
 }

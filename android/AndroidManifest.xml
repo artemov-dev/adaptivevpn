@@ -1,17 +1,28 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.adaptivevpn.client" android:versionCode="1" android:versionName="0.1-dev">
+    package="dev.adaptivevpn.client" android:versionCode="2" android:versionName="0.1.4-preview">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="33" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <application android:allowBackup="false" android:label="AdaptiveVPN"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="adaptivevpn" android:host="invite" />
+            </intent-filter>
         </activity>
+        <activity android:name=".QrScanActivity" android:exported="false" android:screenOrientation="portrait" />
         <service android:name=".VpnClientService" android:exported="true"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>

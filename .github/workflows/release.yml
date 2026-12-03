@@ -69,3 +69,24 @@ jobs:
           name: adaptivevpn-${{ github.ref_name }}-linux
           path: dist/*.tar.gz
           if-no-files-found: error
+      - name: Build Windows commands with the pinned server image
+        env:
+          AVP_RELEASE_IMAGE: ${{ steps.image.outputs.reference }}
+          CGO_ENABLED: '0'
+          GOOS: windows
+        run: |
+          for arch in amd64 arm64; do
+            export GOARCH="$arch"
+            bundle="$RUNNER_TEMP/avp-windows-$arch"
+            mkdir "$bundle"
+            go build -trimpath -ldflags "-X main.releaseImage=$AVP_RELEASE_IMAGE" -o "$bundle/avp-admin.exe" ./cmd/avp-admin
+            go build -trimpath -o "$bundle/avp-client.exe" ./cmd/avp-client
+            go build -trimpath -ldflags "-H=windowsgui" -o "$bundle/avp-setup.exe" ./cmd/avp-setup
+            zip -q -j "dist/avp-windows-$arch.zip" "$bundle/avp-admin.exe" "$bundle/avp-client.exe" "$bundle/avp-setup.exe"
+          done
+      - name: Upload Windows bundles
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adaptivevpn-${{ github.ref_name }}-windows
+          path: dist/*.zip
+          if-no-files-found: error
