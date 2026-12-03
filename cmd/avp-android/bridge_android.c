@@ -2,6 +2,24 @@
 #include <unistd.h>
 #include "_cgo_export.h"
 
+JNIEXPORT jstring JNICALL
+Java_dev_adaptivevpn_client_ProfileStore_enrollNative(
+        JNIEnv *env, jclass type, jstring invitation, jstring storage) {
+    (void)type;
+    const char *link = (*env)->GetStringUTFChars(env, invitation, NULL);
+    if (!link) return NULL;
+    const char *dir = (*env)->GetStringUTFChars(env, storage, NULL);
+    char *result = NULL;
+    if (dir) {
+        result = AvpEnroll((char *)link, (char *)dir);
+        (*env)->ReleaseStringUTFChars(env, storage, dir);
+    }
+    (*env)->ReleaseStringUTFChars(env, invitation, link);
+    jstring text = result ? (*env)->NewStringUTF(env, result) : NULL;
+    free(result);
+    return text;
+}
+
 static JNIEnv *get_env(struct avp_callbacks *callbacks, int *attached) {
     JavaVM *vm = callbacks->vm;
     JNIEnv *env = NULL;
@@ -58,6 +76,30 @@ int avp_connected(struct avp_callbacks *callbacks, jlong revision, int cached) {
     return finish_call(callbacks, env, attached);
 }
 
+jlong avp_network(struct avp_callbacks *callbacks) {
+    int attached;
+    JNIEnv *env = get_env(callbacks, &attached);
+    if (!env) return -1;
+    jlong network = (*env)->CallLongMethod(env, callbacks->service, callbacks->network);
+    return finish_call(callbacks, env, attached) ? network : -1;
+}
+
+void avp_reconnecting(struct avp_callbacks *callbacks) {
+    int attached;
+    JNIEnv *env = get_env(callbacks, &attached);
+    if (!env) return;
+    (*env)->CallVoidMethod(env, callbacks->service, callbacks->reconnecting);
+    finish_call(callbacks, env, attached);
+}
+
+void avp_policy_updated(struct avp_callbacks *callbacks, jlong revision, int failed) {
+    int attached;
+    JNIEnv *env = get_env(callbacks, &attached);
+    if (!env) return;
+    (*env)->CallVoidMethod(env, callbacks->service, callbacks->policy_updated, revision, failed ? JNI_TRUE : JNI_FALSE);
+    finish_call(callbacks, env, attached);
+}
+
 JNIEXPORT jstring JNICALL
 Java_dev_adaptivevpn_client_VpnClientService_runNative(
         JNIEnv *env, jobject service, jstring profile_path, jstring cache_path, jint stop_fd) {
@@ -78,8 +120,17 @@ Java_dev_adaptivevpn_client_VpnClientService_runNative(
     if (callbacks.establish) {
         callbacks.connected = (*env)->GetMethodID(env, type, "connected", "(JZ)V");
     }
+    if (callbacks.connected) {
+        callbacks.network = (*env)->GetMethodID(env, type, "networkHandle", "()J");
+    }
+    if (callbacks.network) {
+        callbacks.reconnecting = (*env)->GetMethodID(env, type, "reconnecting", "()V");
+    }
+    if (callbacks.reconnecting) {
+        callbacks.policy_updated = (*env)->GetMethodID(env, type, "policyUpdated", "(JZ)V");
+    }
     (*env)->DeleteLocalRef(env, type);
-    if (!callbacks.connected) {
+    if (!callbacks.policy_updated) {
         close(stop_fd);
         return NULL;
     }

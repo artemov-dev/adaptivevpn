@@ -1,133 +1,176 @@
-# Установка AdaptiveVPN на VPS
+# Установка и управление сервером
 
-`avp-admin setup` запускается на компьютере владельца. На VPS нужны Debian или Ubuntu, архитектура AMD64 или ARM64, `/dev/net/tun`, публичный IPv4 и SSH-доступ с правами `root` или `sudo`. Для релизной установки серверу нужен сетевой доступ к репозиториям пакетов и GitHub Container Registry (`ghcr.io`). В файрволе провайдера откройте входящий `443/UDP` или порт, указанный через `-port`. [Docker на Debian](https://docs.docker.com/engine/install/debian/) · [Docker на Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
+## Требования
 
-## Запуск с компьютера владельца
+- VPS с Debian или Ubuntu на AMD64 или ARM64, публичным IPv4 и доступом к `/dev/net/tun`.
+- SSH с ключом или паролем и учётной записью с правами `root` или `sudo`.
+- Открытый входящий `443/UDP` или другой порт, заданный через `-port`. VPS должен иметь доступ к репозиториям пакетов и `ghcr.io`.
 
-Скачайте архив `avp-linux-amd64.tar.gz` или `avp-linux-arm64.tar.gz` из последнего релиза и распакуйте его. `avp-admin` из архива использует адрес и digest своего серверного образа в GHCR. [Релизы AdaptiveVPN](https://github.com/artemov-dev/adaptivevpn/releases)
+## Установка
+
+На управляющем компьютере распакуйте архив для Linux из выпуска v0.1.4. Используйте Linux или WSL. Релизный `avp-admin` уже содержит digest своего образа. [Архивы и контрольные суммы](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4)
 
 ```sh
 ./avp-admin setup admin@vpn.example.org
-sudo ./avp-client -config ./avp-profile/client.json
+./avp-admin status admin@vpn.example.org
 ```
 
-При сборке из исходников укажите адрес образа вручную.
+Замените адрес своим. Разрешено использовать SSH-алиас. При первом входе сверьте отпечаток ключа хоста с данными провайдера. Установщик настраивает Docker Engine и Compose при необходимости, скачивает образ и проверяет VPN-рукопожатие. Если проверка связи не прошла, проверьте доступность UDP-порта и повторите ту же команду с исходным каталогом профиля.
+
+| Параметр | Назначение |
+| --- | --- |
+| `-ssh-port` | Порт SSH |
+| `-port` | UDP-порт VPN, по умолчанию `443` |
+| `-vpn-host` | Публичное имя или IPv4 VPN, если отличается от SSH-адреса |
+| `-dns` | IPv4-резолвер через VPN, по умолчанию `9.9.9.9` |
+| `-output` | Каталог профиля, по умолчанию `avp-profile/` |
+| `-identity`, `-known-hosts` | Пути к ключу SSH и файлу известных хостов |
+
+Из WSL для Windows OpenSSH укажите `-ssh ssh.exe` или `AVP_SSH=ssh.exe`. В этом режиме используются конфигурация и ключи Windows, а пути для SSH-флагов задаются в формате Windows. Для автоматизации `-batch` требует заранее проверенный ключ хоста, вход без пароля и `root` либо `sudo` без пароля.
+
+При сборке `avp-admin` из исходников задайте `-image` с конкретным тегом или digest. Для проверки ещё не выпущенных возможностей используйте образ из соответствующей сборки.
 
 ```sh
-go build -o ./bin/ ./cmd/avp-admin ./cmd/avp-client
-./bin/avp-admin setup -image ghcr.io/artemov-dev/avp-server:0.1.2 admin@vpn.example.org
+./avp-admin setup -image ghcr.io/artemov-dev/avp-server:0.1.4 admin@vpn.example.org
 ```
 
-Можно использовать SSH-алиас из `~/.ssh/config`. Утилита использует системный OpenSSH. При первом соединении сверяйте отпечаток ключа хоста с отпечатком в панели VPS или консоли провайдера. Опция `-identity` задаёт путь к локальному SSH-ключу. `-ssh-port` переопределяет SSH-порт отдельно от `-port`. При автоматизации `-batch` требует заранее проверенный ключ хоста и беспарольный вход с настроенным `sudo` без пароля либо пользователя `root`. [OpenSSH](https://man.openbsd.org/ssh.1)
+Профиль сохраняется на управляющем компьютере. Закрытый ключ устройства создаётся локально, по SSH передаётся запрос на сертификат. [Как подключить устройство](CLIENTS.md)
 
-Чтобы использовать Windows OpenSSH из WSL, укажите `-ssh ssh.exe` в команде или выполните `export AVP_SSH=ssh.exe` один раз для текущего терминала. В этом режиме действуют Windows SSH-алиасы, ключи и `known_hosts`; пути для `-identity` и `-known-hosts` задаются в формате Windows. Сам профиль VPN создаётся в WSL.
+### Мастер установки в Windows
 
-Утилита устанавливает Docker Engine и Compose при необходимости, загружает указанную версию образа, запускает контейнер и проверяет VPN-рукопожатие с компьютера владельца. Если адрес VPN отличается от SSH `HostName`, задайте `-vpn-host`. По умолчанию профиль использует IPv4 DNS `9.9.9.9`. Укажите другой доступный через VPS IPv4-резолвер через `-dns`.
+Распакуйте Windows-архив из выпуска v0.1.4 и запустите `avp-setup.exe`. Рядом с ним должен находиться `avp-admin.exe` из того же архива. Для сборки из исходников задайте образ сервера при сборке `avp-admin.exe`. [Команды сборки](ARCHITECTURE.md#windows)
 
-Профиль создаётся в `./avp-profile`. При необходимости задайте свой каталог через `-output`. Ключ устройства создаётся локально. По SSH на VPS передаётся запрос на сертификат, а в ответ возвращаются публичные сертификаты. Для подключения на Linux выполните следующую команду.
+1. Введите существующий SSH-алиас или адрес в формате `user@хост`. Для алиаса можно оставить SSH-порт пустым. UDP-порт VPN по умолчанию равен `443`.
+2. Нажмите «Установить». В отдельном окне установленный в Windows OpenSSH использует настроенные ключи и показывает запросы на подтверждение отпечатка хоста, ввод пароля SSH или `sudo`. Отпечаток сверьте по панели провайдера.
+3. Дождитесь успешной проверки VPN и нажмите «Открыть папку профиля». Для повторной установки с тем же профилем используйте прежний SSH-адрес или алиас и те же параметры портов.
+
+Каталог профиля находится в `%LOCALAPPDATA%\AdaptiveVPN\OwnerProfiles`. Права Windows ограничивают доступ к нему текущей учётной записью, SYSTEM и администраторами. Перед первым подключением Windows-клиента [загрузите список подсетей `RU`](#политика-маршрутизации-на-vps). [Клиент OpenSSH в Windows](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse)
+
+## Обслуживание и обновление
+
+Сохраняйте резервные копии `/var/lib/adaptivevpn` на VPS и локального каталога профиля. В `data/pki` хранятся закрытые ключи центров сертификации. Стандартная установка передаёт контейнеру `/dev/net/tun` и `NET_ADMIN` и монтирует `data/server` только для чтения.
 
 ```sh
-sudo ./bin/avp-client -config ./avp-profile/client.json
+./avp-admin status admin@vpn.example.org
+./avp-admin logs admin@vpn.example.org
+./avp-admin restart admin@vpn.example.org
 ```
 
-Если проверка рукопожатия не прошла после установки, проверьте указанный UDP-порт в панели провайдера и повторите ту же команду настройки. Профиль сохраняется локально перед проверкой доступности.
+Также доступны `stop` и `start`. `status` показывает версию и состояние контейнера. `logs` выводит последние 80 строк.
 
-## Сборка и публикация серверного образа
-
-GHCR — единственный источник релизного образа. Отправка тега вида `v0.1.0` запускает автоматический выпуск. GitHub Actions выполняет тесты, публикует `linux/amd64` и `linux/arm64` под одним тегом версии и собирает Linux-команды с digest этого образа. Архивы команд доступны в артефакте `adaptivevpn-v0.1.0-linux` на странице запуска workflow. GitHub создаёт первый пакет приватным. Для установки без `docker login` задайте пакету публичную видимость и проверьте анонимное скачивание. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Мультиплатформенные сборки Docker](https://docs.docker.com/build/building/multi-platform/)
+Для обновления с v0.1.3 до v0.1.4 выполните:
 
 ```sh
-docker buildx build --platform linux/amd64,linux/arm64 \
-  -t ghcr.io/artemov-dev/avp-server:0.1.0 --push .
+./avp-admin update -version 0.1.4 admin@vpn.example.org
 ```
 
-Готовый мультиархитектурный архив `artifacts/avp-server-0.1.0.oci.tar` можно загрузить в тот же реестр через Skopeo. [Skopeo copy](https://github.com/podman-container-tools/skopeo/blob/main/docs/skopeo-copy.1.md)
-
-```sh
-skopeo copy --all oci-archive:artifacts/avp-server-0.1.0.oci.tar \
-  docker://ghcr.io/artemov-dev/avp-server:0.1.0
-```
-
-## Конфигурация и управление по SSH
-
-На VPS установка хранится в `/var/lib/adaptivevpn`. В контейнер только для чтения монтируется `data/server`. Закрытые ключи центров сертификации хранятся в `data/pki` на VPS. Сохраните резервную копию каталога установки и локального каталога профиля. Сертификаты сервера и владельца выдаются на 365 дней.
-
-Повторный запуск `avp-admin setup` с тем же каталогом профиля и тем же адресом и портом VPN сохраняет ключи и действующих клиентов. Состояние сервера остаётся в `data` при пересоздании контейнера. Управляйте установленным сервером из WSL или Linux текущей сборкой `avp-admin`. Укажите тот же SSH-алиас или `user@host`, что при установке.
-
-```sh
-./bin/avp-admin status avp-vps
-./bin/avp-admin logs avp-vps
-./bin/avp-admin update -version 0.1.2 avp-vps
-./bin/avp-admin restart avp-vps
-./bin/avp-admin stop avp-vps
-./bin/avp-admin start avp-vps
-```
-
-`status` показывает версию образа и состояние контейнера, в том числе после остановки. `logs` выводит последние 80 строк. `start` и `restart` завершаются после проверки готовности контейнера.
-
-`update` скачивает выбранную версию из реестра текущей установки. Для релизных образов это GHCR. Команда фиксирует скачанный digest, использует сохранённый UDP-порт и данные сервера, пересоздаёт контейнер и проверяет его готовность. При ошибке запуска восстанавливает прежний образ. Обновление выполняется с управляющего компьютера по SSH и прерывает активные VPN-сессии на время пересоздания контейнера.
-
-Compose публикует один UDP-порт. Сервер получает доступ к `/dev/net/tun` и привилегию `NET_ADMIN`, а IPv4 forwarding применяется в сетевом пространстве контейнера. [Сервисы Docker Compose](https://docs.docker.com/reference/compose-file/services/)
+`update` использует реестр текущей установки, фиксирует digest новой версии и сохраняет порт и данные. На время пересоздания контейнера активные сессии прерываются. Если новый контейнер не запускается, команда возвращает прежний образ. После обновления проверьте `status` и подключитесь существующим профилем.
 
 ## Политика маршрутизации на VPS
 
-С версией сервера и `avp-admin`, которая поддерживает политику, владелец запускает из WSL:
+Требуется выпуск v0.1.3 или новее. Инициализируйте политику до первого подключения Windows или Android.
 
 ```sh
-./bin/avp-admin policy refresh-ru avp-vps
-./bin/avp-admin policy show avp-vps
-./bin/avp-admin policy add-app avp-vps com.example.app
-./bin/avp-admin policy remove-app avp-vps com.example.app
+./avp-admin policy refresh-ru admin@vpn.example.org
+./avp-admin policy show admin@vpn.example.org
+./avp-admin policy add-app admin@vpn.example.org com.example.app
+./avp-admin policy remove-app admin@vpn.example.org com.example.app
 ```
 
-`refresh-ru` инициализирует политику и по умолчанию загружает последний снимок RIPEstat. Для проверки конкретного снимка можно передать дату после адреса VPS. Если загрузка или проверка завершилась ошибкой, VPS продолжит выдавать прежнюю политику. Повтор команды с тем же результатом сохраняет номер версии. Снимок хранится в `/var/lib/adaptivevpn/data/server/policy/current.json` и остаётся доступен после пересоздания контейнера.
+`refresh-ru` загружает актуальный снимок RIPEstat. Для выбора снимка передайте дату `YYYY-MM-DD` после SSH-адреса. Список описывает регистрацию IP-ресурсов по стране. При сбое источника VPS продолжает выдавать сохранённые правила. Одинаковое содержимое сохраняет номер версии.
 
-Для ежедневного обновления после первого импорта используйте `./bin/avp-admin policy enable-refresh avp-vps`. Команда включает таймер systemd на VPS. Команда `./bin/avp-admin policy disable-refresh avp-vps` отключает таймер. Управляющая команда запускает отдельный контейнер с доступом на запись к каталогу политики. Основной контейнер читает данные из существующего тома. Это позволяет обновлять правила во время активных VPN-сессий.
+После первого импорта `avp-admin policy enable-refresh admin@vpn.example.org` включает ежедневный таймер systemd. `disable-refresh` его отключает. Снимок хранится в `/var/lib/adaptivevpn/data/server/policy/current.json` и сохраняется при пересоздании контейнера. Клиенты Windows и Android из v0.1.3 применяют новые правила при следующем подключении. С v0.1.4 они применяют правила во время активного сеанса. [Обновление правил на клиентах](CLIENTS.md#обновление-правил-в-windows-и-android)
 
-Проверка выдачи с зарегистрированным профилем:
+Чтобы проверить выдачу политики, запустите CLI с профилем и отдельным файлом кэша для диагностики.
 
 ```sh
-./bin/avp-client -config avp-profile/client.json -policy-cache avp-profile/policy.json
+./avp-client -config avp-profile/client.json -policy-cache avp-profile/diagnostic-policy.json
 ```
 
-Для каждого профиля используйте свой файл кэша. Команда показывает номер версии и источник результата, сервер или сохранённый файл. [Формат и проверки API](PROTOCOL.md#политика-маршрутизации)
+## Приглашения для устройств
 
-## Android-клиент с готовым профилем
-
-Для сборки тестового APK в Linux или WSL нужны JDK, Android SDK Platform 33, Build Tools 33.0.2 и NDK r27d. Сборка включает `x86_64` для эмулятора и `arm64-v8a` для устройств. По умолчанию APK подписывается временным тестовым ключом. Для повторной установки с сохранением данных укажите постоянное хранилище подписи в `AVP_ANDROID_KEYSTORE`. [Сценарий сборки](../android/build.sh)
+Для приглашений и отзыва используйте сервер, `avp-admin` и клиент версии v0.1.4 или новее. Сначала проверьте новый образ с существующим профилем. Перед включением сохраните `.env`, `compose.yaml`, `data/server/config.json` и digest текущего образа. Выполните настройку на VPS от `root`.
 
 ```sh
-ANDROID_HOME=/path/to/sdk bash android/build.sh /tmp/AdaptiveVPN.apk
-zip -j /tmp/avp-test-profile.zip \
-  avp-profile/client.json avp-profile/server-ca.pem avp-profile/device.pem avp-profile/device.key
+(
+set -e
+cd /var/lib/adaptivevpn
+umask 077
+test ! -e data/server/enrollment.key
+test ! -e data/server/enrollment.pem
+work=$(mktemp -d)
+trap 'rm -- "$work/issuer.csr" "$work/issuer.ext"; rmdir -- "$work"' EXIT
+install -d -m 0700 data/enrollment
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out data/server/enrollment.key
+openssl req -new -key data/server/enrollment.key -subj '/CN=AdaptiveVPN enrollment issuer' -out "$work/issuer.csr"
+cat > "$work/issuer.ext" <<'EOF'
+basicConstraints=critical,CA:TRUE,pathlen:0
+keyUsage=critical,keyCertSign,cRLSign
+extendedKeyUsage=clientAuth
+EOF
+openssl x509 -req -in "$work/issuer.csr" -extfile "$work/issuer.ext" \
+  -CA data/pki/client-ca.pem -CAkey data/pki/client-ca.key \
+  -set_serial "0x$(openssl rand -hex 16)" -days 365 -out data/server/enrollment.pem
+install -m 0644 data/pki/server-ca.pem data/server/server-ca.pem
+)
 ```
 
-Для стенда используйте профиль отдельного тестового устройства. Архив содержит его закрытый ключ. Установите APK, передайте архив на устройство и выберите его через «Импортировать профиль». Нажмите «Подключить» и подтвердите системный запрос Android. После соединения приложение покажет версию применённых правил и отметит использование кэша при недоступном API. [Формат политики](PROTOCOL.md#политика-маршрутизации)
+Этот блок предназначен для первого включения. Сервер подписывает сертификаты устройств ключом промежуточного центра. Закрытые ключи корневых центров остаются в `data/pki` на VPS. В `data/server/config.json` добавьте поле `enrollment` верхнего уровня.
 
-## Windows-клиент с готовым профилем
-
-Соберите CLI из корня репозитория в WSL или Linux.
-
-```bash
-mkdir -p bin
-GOOS=windows GOARCH=amd64 go build -o bin/avp-client.exe ./cmd/avp-client
+```json
+"enrollment": {
+  "state_dir": "/var/lib/adaptivevpn/enrollment",
+  "issuer_cert_file": "enrollment.pem",
+  "issuer_key_file": "enrollment.key",
+  "server_ca_file": "server-ca.pem",
+  "ipv4_pool": "10.73.1.0/29",
+  "ipv4_dns_servers": ["9.9.9.9"]
+}
 ```
 
-Для Windows на ARM64 используйте `GOARCH=arm64`. В каталог с `avp-client.exe` положите подписанную `wintun.dll` той же архитектуры из официального архива Wintun. Скопируйте готовый профиль устройства вместе с файлами сертификатов и ключом в каталог с доступом для владельца профиля. [Загрузка Wintun](https://www.wintun.net/)
+Выберите свободную частную IPv4-подсеть с длиной префикса от `/24` до `/30` и IPv4-резолвер, доступный через VPS. Пул должен быть отделён от настроенных адресов `devices` и действующих IPv4-маршрутов сервера. Пример `/29` даёт шесть адресов устройств. В `compose.yaml` добавьте строку в `services.avp-server.volumes`.
 
-Откройте PowerShell от имени администратора внутри `AdaptiveVPN-Lab` и выполните команду. Для завершения нажмите `Ctrl+C`.
-
-```powershell
-.\avp-client.exe -config .\client.json
+```yaml
+- ./data/enrollment:/var/lib/adaptivevpn/enrollment:rw
 ```
 
-Флаг `-session-only` проверяет CONNECT-IP без создания адаптера, а `-policy-cache .\diagnostic-policy.json` проверяет загрузку политики. Подключение с готовым профилем доступно из CLI. Подключение по приглашению и мастер установки VPS входят в последующие этапы. [Архитектура Windows-клиента](ARCHITECTURE.md#windows-клиент-с-готовым-профилем)
+Пересоздайте контейнер командой `docker compose --env-file .env -f compose.yaml up -d --force-recreate --wait`. Активные сессии прервутся на время пересоздания. Для отката восстановите сохранённые файлы и образ и повторите команду. Храните `data/enrollment` вместе с резервной копией установки. После включения управляйте этой установкой через `status`, `restart` и `update`. Повторный `setup` устанавливает стандартный Compose-файл, поэтому для смены версии используйте `update`.
 
-## Локальная проверка установки
-
-Этот сценарий создаёт временный Debian-хост с OpenSSH, отдельный Docker daemon и локальный реестр. Для запуска нужны Go, Python 3.10+, OpenSSH и Linux-хост Docker с поддержкой привилегированных тестовых контейнеров. Сценарий проверяет установку на хост без Docker, выход HTTP-трафика через туннель, повторную установку, подключение с тем же профилем после пересоздания контейнера и команды управления по SSH.
+Выпускайте ссылку с компьютера владельца через тот же SSH-алиас, который используете для управления VPS.
 
 ```sh
-docker buildx build --platform linux/amd64 --load -t adaptivevpn/avp-server:0.1.0 .
-python3 tests/integration/deployment.py adaptivevpn/avp-server:0.1.0
+./avp-admin invite create -name 'Домашний Android' -ttl 30m admin@vpn.example.org
 ```
+
+Команда печатает ссылку в терминал. Чтобы получить QR-код для телефона, добавьте `-qr` и путь к новому PNG за пределами репозитория.
+
+```sh
+./avp-admin invite create -name 'Домашний Android' -ttl 30m -qr "$HOME/avp-invite.png" admin@vpn.example.org
+```
+
+Передавайте ссылку или PNG получателю по доверенному каналу. Любой, кто получил приглашение до его погашения, может зарегистрировать своё устройство. Сервер сохраняет хеш токена в `data/enrollment/enrollment.json` вместе с выданными сертификатами и адресами. [Формат ссылки и API](PROTOCOL.md#регистрация-по-приглашению)
+
+Для импорта ссылки и QR-кода передайте получателю [инструкцию для клиента](CLIENTS.md).
+
+### Список и отзыв устройств
+
+Список показывает устройства, зарегистрированные по приглашениям. Для каждого видны имя, туннельный IPv4, состояние регистрации и время отзыва в UTC. ID — полный SHA‑256 сертификата. Скопируйте его из нужной строки для отзыва.
+
+```sh
+./avp-admin device list admin@vpn.example.org
+./avp-admin device revoke -id DEVICE_ID admin@vpn.example.org
+```
+
+После записи отзыва новые запросы туннеля и политики с этим сертификатом получают HTTP `403`. Работающий сервер обнаруживает запись при следующей проверке реестра с интервалом 500 мс и закрывает туннель этого устройства. Повтор команды сохраняет исходное время отзыва. Для повторной регистрации выдайте новое приглашение. Профилями из `devices`, включая первоначальный профиль владельца, по-прежнему управляют через `config.json`.
+
+Отозванные записи продолжают занимать свои IPv4-адреса в пуле. Это исключает передачу другому устройству пакетов, предназначенных прежнему адресу. Храните актуальный `data/enrollment/enrollment.json` при обновлении или откате сервера. Восстановление старого снимка реестра отменяет отзывы, записанные после создания снимка. [Протокол отзыва](PROTOCOL.md#отзыв-приглашённых-устройств)
+
+## Откат после включения приглашений
+
+Сохраните актуальный `data/enrollment` и файлы промежуточного центра из `data/server`. Для планового возврата к v0.1.3 восстановите сохранённые `.env`, `compose.yaml` и `data/server/config.json` версии v0.1.3. В `.env` должен быть закреплён digest работающего образа v0.1.3. Убедитесь, что этот образ есть на VPS, и выполните из `/var/lib/adaptivevpn`:
+
+```sh
+docker compose --env-file .env -f compose.yaml up -d --force-recreate --pull never --wait
+```
+
+На v0.1.3 можно подключиться сохранённым профилем владельца. Профили, выданные через приглашения, возобновят работу после возврата на совместимую версию. При возврате установите совместимый образ через `avp-admin update`, восстановите конфигурацию с `enrollment` и её Compose-файл, затем пересоздайте контейнер. Используйте актуальный реестр, чтобы сохранить сделанные отзывы.

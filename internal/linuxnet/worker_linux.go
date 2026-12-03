@@ -26,10 +26,14 @@ type networkSetup struct {
 	DNS       []netip.Addr
 	MTU       int
 	Devices   []netip.Addr
+	Pool      netip.Prefix
 }
 
 func (s networkSetup) validate() error {
 	if !s.Client {
+		if s.Pool.IsValid() && !config.ValidEnrollmentPool(s.Pool) {
+			return errors.New("invalid server enrollment IPv4 pool")
+		}
 		for _, address := range s.Devices {
 			if !config.IsTunnelIPv4(address) {
 				return errors.New("invalid server device address")

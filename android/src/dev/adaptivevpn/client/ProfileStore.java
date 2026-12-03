@@ -24,6 +24,14 @@ final class ProfileStore {
     private static final Set<String> FILES = new HashSet<>(Arrays.asList(PROFILE, SERVER_CA, DEVICE_CERT, DEVICE_KEY));
     private static final int MAX_FILE_BYTES = 256 * 1024;
     private static final String ACTIVE = "active";
+    private static final String ZIP_PROFILE = "profile-[0-9]+";
+    private static final String INVITED_PROFILE = "invite-[0-9a-f]{64}";
+
+    static {
+        System.loadLibrary("avp");
+    }
+
+    private static native String enrollNative(String link, String directory);
 
     private static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences("vpn-profile", Context.MODE_PRIVATE);
@@ -31,16 +39,31 @@ final class ProfileStore {
 
     static synchronized File active(Context context) {
         String name = preferences(context).getString(ACTIVE, "");
-        if (!name.matches("profile-[0-9]+")) {
+        if (!name.matches(ZIP_PROFILE) && !name.matches(INVITED_PROFILE)) {
             return null;
         }
         File profile = new File(new File(context.getFilesDir(), name), PROFILE);
         return profile.isFile() ? profile : null;
     }
 
+    static void importInvitation(Context context, String link) throws IOException {
+        String result = enrollNative(link, context.getFilesDir().getAbsolutePath());
+        if (result != null && result.matches(INVITED_PROFILE)) {
+            activate(context, result);
+            return;
+        }
+        switch (result == null ? "failed" : result) {
+            case "invalid": throw new IOException("Проверьте ссылку AdaptiveVPN");
+            case "expired": throw new IOException("Срок приглашения истёк. Попросите новую ссылку");
+            case "denied": throw new IOException("Приглашение просрочено или активировано на другом устройстве");
+            case "untrusted": throw new IOException("Сертификат сервера не соответствует приглашению");
+            case "unavailable": throw new IOException("Сервер недоступен. Повторите с той же ссылкой");
+            default: throw new IOException("Не удалось сохранить профиль. Повторите с той же ссылкой");
+        }
+    }
+
     static void importProfile(Context context, Uri uri) throws Exception {
         File candidate = Files.createTempDirectory(context.getFilesDir().toPath(), "profile-").toFile();
-        File previous = null;
         boolean saved = false;
         try {
             InputStream source = context.getContentResolver().openInputStream(uri);
@@ -77,22 +100,25 @@ final class ProfileStore {
                     || !DEVICE_KEY.equals(json.optString("client_key_file"))) {
                 throw new IOException("Пути сертификатов и ключа должны указывать на файлы из архива");
             }
-            synchronized (ProfileStore.class) {
-                if (VpnClientService.isBusy()) {
-                    throw new IOException("Отключите VPN перед заменой профиля");
-                }
-                previous = active(context);
-                if (!preferences(context).edit().putString(ACTIVE, candidate.getName()).commit()) {
-                    throw new IOException("Не удалось сохранить выбранный профиль");
-                }
-                saved = true;
-            }
+            activate(context, candidate.getName());
+            saved = true;
         } finally {
             if (!saved) {
                 deleteProfile(candidate);
-            } else if (previous != null) {
-                deleteProfile(previous.getParentFile());
             }
+        }
+    }
+
+    private static synchronized void activate(Context context, String name) throws IOException {
+        if (VpnClientService.isBusy()) {
+            throw new IOException("Отключите VPN перед заменой профиля");
+        }
+        File previous = active(context);
+        if (!preferences(context).edit().putString(ACTIVE, name).commit()) {
+            throw new IOException("Не удалось сохранить выбранный профиль");
+        }
+        if (previous != null && previous.getParentFile().getName().matches(ZIP_PROFILE)) {
+            deleteProfile(previous.getParentFile());
         }
     }
 

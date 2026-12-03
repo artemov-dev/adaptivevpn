@@ -32,6 +32,9 @@ type Document struct {
 	ExcludedApps  []string       `json:"android_excluded_packages"`
 }
 
+// ErrRollback means the platform could not restore the previous routing rules.
+var ErrRollback = errors.New("could not restore the previous routing policy")
+
 var packageName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
 
 func ValidPackageName(name string) bool {
