@@ -16,76 +16,13 @@ sudo ./avp-client -config ./avp-profile/client.json
 
 ### Установка в Windows
 
-Откройте обычный PowerShell, скопируйте весь блок целиком, вставьте его и нажмите `Enter`. Команда сама скачает выпуск для Windows x64 или ARM64 и Wintun, проверит SHA-256 и распакует файлы в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`.
-
-Репозиторий закрытый. При запросе `GitHub token` вставьте fine-grained токен с доступом к `artemov-dev/adaptivevpn` и разрешением **Contents: Read-only**. Ввод скрыт. Если в PowerShell уже задан `GH_TOKEN`, команда использует его. [Как создать токен на GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token)
+Откройте обычный PowerShell. Вставьте команду и нажмите `Enter`. Команда работает без входа в GitHub, WSL и прав администратора.
 
 ```powershell
-& {
-    $ErrorActionPreference = 'Stop'
-    $architecture = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
-        'X64' { 'amd64' }
-        'Arm64' { 'arm64' }
-        default { throw 'AdaptiveVPN requires Windows x64 or ARM64.' }
-    }
-
-    $token = $env:GH_TOKEN
-    if (-not $token) {
-        $secret = Read-Host 'GitHub token (Contents: read)' -AsSecureString
-        $token = [PSCredential]::new('github', $secret).GetNetworkCredential().Password
-    }
-    $api = 'https://api.github.com/repos/artemov-dev/adaptivevpn'
-    $headers = @{ Authorization = "Bearer $token" }
-    $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.4" -Headers $headers
-    $package = "avp-windows-$architecture.zip"
-    $asset = $release.assets | Where-Object { $_.name -eq $package }
-    if (-not $asset -or $asset.digest -notmatch '^sha256:[0-9a-f]{64}$') {
-        throw "GitHub did not provide $package with its SHA-256 digest."
-    }
-
-    $destination = "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
-    $work = "$destination-install-$([guid]::NewGuid())"
-    $null = [IO.Directory]::CreateDirectory($work)
-
-    try {
-        $avpZip = Join-Path $work $package
-        $wintunZip = Join-Path $work 'wintun.zip'
-
-        $headers.Accept = 'application/octet-stream'
-        Invoke-WebRequest -UseBasicParsing -Uri "$api/releases/assets/$($asset.id)" -Headers $headers -OutFile $avpZip
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $wintunZip
-
-        $avpHash = $asset.digest.Substring('sha256:'.Length)
-        $wintunHash = '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51'
-        if ((Get-FileHash -LiteralPath $avpZip).Hash -ne $avpHash -or
-            (Get-FileHash -LiteralPath $wintunZip).Hash -ne $wintunHash) {
-            throw 'The downloaded archives failed SHA-256 verification.'
-        }
-
-        $client = Join-Path $work 'client'
-        Expand-Archive -LiteralPath $avpZip -DestinationPath $client
-        Expand-Archive -LiteralPath $wintunZip -DestinationPath (Join-Path $work 'driver')
-        Copy-Item -LiteralPath "$work\driver\wintun\bin\$architecture\wintun.dll" -Destination $client
-
-        if (Test-Path -LiteralPath $destination) {
-            foreach ($file in Get-ChildItem -LiteralPath $client -File) {
-                $current = Join-Path $destination $file.Name
-                if (-not (Test-Path -LiteralPath $current -PathType Leaf) -or
-                    (Get-FileHash -LiteralPath $current).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
-                    throw "Different files already exist at $destination. Move the folder before retrying."
-                }
-            }
-        } else {
-            [IO.Directory]::Move($client, $destination)
-        }
-        Write-Output "AdaptiveVPN is ready at $destination"
-    } finally {
-        Remove-Item -LiteralPath $work -Recurse -Force
-    }
-}
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/3c770596df8b6100585caa58137346030c4e4234/scripts/Install-AVPClient.ps1')))
 ```
 
-После сообщения `AdaptiveVPN is ready` откройте папку клиента:
+Скрипт скачивает выпуск для Windows x64 или ARM64 и Wintun, сверяет SHA-256 и распаковывает комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. После сообщения `AdaptiveVPN is ready` откройте папку клиента. [Код скрипта установки](https://github.com/artemov-dev/adaptivevpn/blob/3c770596df8b6100585caa58137346030c4e4234/scripts/Install-AVPClient.ps1)
 
 ```powershell
 explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
