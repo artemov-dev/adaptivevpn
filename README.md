@@ -8,13 +8,13 @@ AdaptiveVPN — VPN для собственного VPS. Клиенты подк
 
 ### Установите клиент
 
-Выполните команду в обычном PowerShell. Она скачает AdaptiveVPN v0.1.5 и Wintun для Windows x64 или ARM64, проверит SHA-256 и распакует комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. Если клиент уже установлен, сначала [сохраните папку предыдущей версии](docs/CLIENTS.md#обновление-клиента-в-windows).
+Выполните команду в обычном PowerShell. Она скачает AdaptiveVPN v0.1.5 и Wintun для Windows x64 или ARM64, проверит SHA-256 и распакует комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. Если установлена другая версия, используйте [режим переустановки](docs/CLIENTS.md#обновление-клиента-в-windows).
 
 ```powershell
 & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1')))
 ```
 
-Дождитесь сообщения `AdaptiveVPN is ready`. [Ручная установка и подробности](docs/CLIENTS.md#установка-в-windows)
+Дождитесь сообщения `AdaptiveVPN is ready`. Установщик добавит папку клиента в пользовательский `Path`. Команды `avp-admin` и `avp-client` можно запускать из любой папки, в том числе в текущем PowerShell. [Ручная установка и подробности](docs/CLIENTS.md#установка-в-windows)
 
 ### Параметры VPS
 
@@ -26,10 +26,9 @@ AdaptiveVPN — VPN для собственного VPS. Клиенты подк
 $target = 'admin@vpn.example.org'
 ```
 
-В том же окне перейдите в папку клиента и задайте порты.
+В том же окне задайте порты.
 
 ```powershell
-Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
 $sshPort = 0
 $vpnPort = 443
 
@@ -67,13 +66,13 @@ ssh.exe @sshArgs $target
 
 В SSH-сеансе проверьте `/dev/net/tun` командой `ls -l /dev/net/tun`. Если вошли под обычным пользователем, проверьте права через `sudo -v`. Выйдите из SSH командой `exit`.
 
-Вернувшись в PowerShell, выполните установку с заданными параметрами. Если ключ хранится вне стандартных путей OpenSSH, настройте его в SSH-алиасе или передайте `-identity` с путём к ключу перед `$target` в командах `avp-admin.exe`. Если публичный адрес VPN отличается от хоста из SSH-конфигурации, укажите его в `setup` через `-vpn-host`.
+Вернувшись в PowerShell, выполните установку с заданными параметрами. Если ключ хранится вне стандартных путей OpenSSH, настройте его в SSH-алиасе или передайте `-identity` с путём к ключу перед `$target` в командах `avp-admin`. Если публичный адрес VPN отличается от хоста из SSH-конфигурации, укажите его в `setup` через `-vpn-host`.
 
 ```powershell
 $profileDir = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps"
-.\avp-admin.exe setup -ssh-port $sshPort -port $vpnPort -output $profileDir $target
+avp-admin setup -ssh-port $sshPort -port $vpnPort -output $profileDir $target
 if ($LASTEXITCODE -eq 0) {
-    .\avp-admin.exe policy refresh-ru -ssh-port $sshPort $target
+    avp-admin policy refresh-ru -ssh-port $sshPort $target
 }
 ```
 
@@ -100,7 +99,7 @@ Get-ChildItem "$env:LOCALAPPDATA\AdaptiveVPN" -Filter client.json -File -Recurse
 
 ```powershell
 $profile = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\client.json"
-& "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient\avp-client.exe" -config $profile
+avp-client -config $profile
 ```
 
 ### Подключение по приглашению
@@ -108,8 +107,7 @@ $profile = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\client.json"
 В обычном PowerShell выполните:
 
 ```powershell
-Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
-.\avp-client.exe enroll
+avp-client enroll
 ```
 
 Вставьте полученную одноразовую ссылку и нажмите `Enter`. Ввод скрыт. Клиент создаст ключ устройства и покажет путь `Profile ready: …\client.json`. Возьмите этот путь для [подключения с профилем](#подключение-с-профилем). Если ссылка истекла или уже использована на другом устройстве, запросите новую.
@@ -119,26 +117,26 @@ Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
 На работающем VPS нужна версия AdaptiveVPN v0.1.4 или новее с включённой регистрацией. Проверьте состояние сервера из окна PowerShell, в котором задали [параметры VPS](#параметры-vps).
 
 ```powershell
-.\avp-admin.exe status -ssh-port $sshPort $target
+avp-admin status -ssh-port $sshPort $target
 ```
 
-Если на VPS уже установлена v0.1.4 или новее, установите `avp-admin.exe` v0.1.5 на Windows и переходите к включению регистрации. Повторный `setup` заменяет стандартный Compose-файл и может убрать настройки регистрации. [Обновление клиента Windows](docs/CLIENTS.md#обновление-клиента-в-windows)
+Если на VPS уже установлена v0.1.4 или новее, обновите Windows-клиент до v0.1.5 и переходите к включению регистрации. Повторный `setup` заменяет стандартный Compose-файл и может убрать настройки регистрации. [Обновление клиента Windows](docs/CLIENTS.md#обновление-клиента-в-windows)
 
 Если на VPS версия ниже v0.1.4, сохраните его данные и выполните команды обновления сервера. На v0.1.3 команда `invite create` выводит `Usage of avp-server` и завершается с кодом `2`. [Резервная копия и обновление VPS](docs/DEPLOYMENT.md#обслуживание-и-обновление)
 
 ```powershell
-.\avp-admin.exe update -version 0.1.5 -ssh-port $sshPort $target
-.\avp-admin.exe status -ssh-port $sshPort $target
+avp-admin update -version 0.1.5 -ssh-port $sshPort $target
+avp-admin status -ssh-port $sshPort $target
 ```
 
-Проверьте RU-политику командой `.\avp-admin.exe policy show -ssh-port $sshPort $target`. Если снимка ещё нет, загрузите его командой `.\avp-admin.exe policy refresh-ru -ssh-port $sshPort $target`.
+Проверьте RU-политику командой `avp-admin policy show -ssh-port $sshPort $target`. Если снимка ещё нет, загрузите его командой `avp-admin policy refresh-ru -ssh-port $sshPort $target`.
 
 `update` меняет образ и сохраняет серверную конфигурацию. Если `invite create` или `device list` сообщает `enrollment is disabled`, включите регистрацию перед выдачей ссылки.
 
-В `avp-admin.exe` v0.1.5 включите регистрацию прямо из PowerShell. Команда сохраняет резервную копию и кратковременно прерывает активные сеансы при перезапуске контейнера. [Параметры команды и требования](docs/DEPLOYMENT.md#включение-регистрации-через-avp-admin)
+В `avp-admin` v0.1.5 включите регистрацию прямо из PowerShell. Команда сохраняет резервную копию и кратковременно прерывает активные сеансы при перезапуске контейнера. [Параметры команды и требования](docs/DEPLOYMENT.md#включение-регистрации-через-avp-admin)
 
 ```powershell
-.\avp-admin.exe invite enable -ssh-port $sshPort $target
+avp-admin invite enable -ssh-port $sshPort $target
 ```
 
 <details>
@@ -224,7 +222,7 @@ docker compose --env-file .env -f compose.yaml up -d --force-recreate --pull nev
 Вернувшись в PowerShell, выпустите приглашение с теми же `$target` и `$sshPort`:
 
 ```powershell
-.\avp-admin.exe invite create -name 'Windows' -ttl 30m -ssh-port $sshPort $target
+avp-admin invite create -name 'Windows' -ttl 30m -ssh-port $sshPort $target
 ```
 
 Скопируйте одноразовую ссылку из вывода. Она действует 30 минут. Передайте её получателю лично или [зарегистрируйте своё устройство](#подключение-по-приглашению).
@@ -237,14 +235,13 @@ docker compose --env-file .env -f compose.yaml up -d --force-recreate --pull nev
 
 ### Удаление Windows-клиента
 
-Остановите клиент через `Ctrl+C`, если он запущен. Для удаления файлов, распакованных установщиком, выполните в PowerShell:
+Остановите VPN через `Ctrl+C` и закройте мастер настройки, если он открыт. Запустите тот же скрипт с параметром `-Action Uninstall` в обычном PowerShell.
 
 ```powershell
-$clientDir = "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
-Remove-Item -LiteralPath "$clientDir\avp-client.exe", "$clientDir\avp-admin.exe", "$clientDir\avp-setup.exe", "$clientDir\wintun.dll"
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1'))) -Action Uninstall
 ```
 
-Профили владельца хранятся в `$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles`, а профили по приглашениям — в `$env:LOCALAPPDATA\AdaptiveVPN\Profiles`.
+Скрипт удалит четыре файла программы из стандартной папки установки и её запись из пользовательского `Path`. Профили, ключи и остальные файлы сохранятся, в том числе если они лежат в папке клиента.
 
 ## Быстрый старт в Linux и WSL
 

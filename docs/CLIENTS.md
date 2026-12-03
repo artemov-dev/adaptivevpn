@@ -22,40 +22,36 @@ sudo ./avp-client -config ./avp-profile/client.json
 & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1')))
 ```
 
-Скрипт скачивает выпуск v0.1.5 для Windows x64 или ARM64 и Wintun, сверяет SHA-256 и распаковывает комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. После сообщения `AdaptiveVPN is ready` откройте папку клиента. [Код скрипта установки](https://github.com/artemov-dev/adaptivevpn/blob/v0.1.5/scripts/Install-AVPClient.ps1)
+Скрипт скачивает выпуск v0.1.5 для Windows x64 или ARM64 и Wintun, сверяет SHA-256 и распаковывает комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. После сообщения `AdaptiveVPN is ready` команды `avp-admin`, `avp-client` и `avp-setup` доступны из любой папки в текущем и новых окнах PowerShell. Если другое окно PowerShell было открыто до установки, откройте его заново. [Код скрипта установки](https://github.com/artemov-dev/adaptivevpn/blob/v0.1.5/scripts/Install-AVPClient.ps1)
 
-```powershell
-explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
-```
-
-Для ручной установки распакуйте Windows-архив и скопируйте `wintun.dll` из `wintun\bin\amd64` для Windows x64 или `wintun\bin\arm64` для Windows ARM64 рядом с `avp-client.exe`. [Выпуск v0.1.5](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5) · [Официальный архив Wintun](https://www.wintun.net/)
+Для ручной установки распакуйте Windows-архив и скопируйте `wintun.dll` из `wintun\bin\amd64` для Windows x64 или `wintun\bin\arm64` для Windows ARM64 рядом с `avp-client.exe`. Добавьте папку распаковки в пользовательскую переменную `Path` через «Изменение переменных среды для этой учётной записи» и откройте новое окно PowerShell. [Выпуск v0.1.5](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5) · [Официальный архив Wintun](https://www.wintun.net/)
 
 ### Обновление клиента в Windows
 
-Если VPN запущен, завершите клиент через `Ctrl+C`. Сохраните папку предыдущей версии из обычного PowerShell:
+Остановите VPN через `Ctrl+C` и закройте мастер настройки, если он открыт. Запустите установщик с параметром `-Action Reinstall` в обычном PowerShell.
 
 ```powershell
-Set-Location "$env:LOCALAPPDATA\AdaptiveVPN"
-$backupName = 'WindowsClient-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff')
-Rename-Item -LiteralPath 'WindowsClient' -NewName $backupName
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1'))) -Action Reinstall
 ```
 
-Затем выполните [команду установки](#установка-в-windows). Используйте существующий `client.json` из `OwnerProfiles` или `Profiles`. Если вы держали профиль внутри `WindowsClient`, укажите его новый путь в переименованной папке. Для `invite enable` установите `avp-admin.exe` v0.1.5. VPS с сервером v0.1.4 уже поддерживает эту операцию. [Включение регистрации](DEPLOYMENT.md#включение-регистрации-через-avp-admin)
+Скрипт проверит скачанные архивы, затем заменит файлы программы в стандартной папке клиента. Используйте тот же `client.json` после переустановки. Для `invite enable` достаточно обновить Windows-клиент до v0.1.5, если на VPS уже установлена v0.1.4 или новее. [Включение регистрации](DEPLOYMENT.md#включение-регистрации-через-avp-admin)
+
+Для удаления используйте [тот же скрипт в режиме Uninstall](../README.md#удаление-windows-клиента).
 
 ### Подключение в Windows
 
 Для развёртывания собственного сервера выполните [установку через PowerShell](DEPLOYMENT.md#установка-через-powershell).
 
-С готовым профилем откройте PowerShell от имени администратора и перейдите в папку с `avp-client.exe`. Если профиль лежит в подпапке `avp-profile`, выполните команду ниже. Для профиля в другой папке укажите полный путь к его `client.json` в кавычках.
+С готовым профилем откройте PowerShell от имени администратора под той же учётной записью. Если профиль получен при установке VPS через PowerShell, используйте путь ниже. Для другого профиля подставьте полный путь к его `client.json`.
 
 ```powershell
-.\avp-client.exe -config .\avp-profile\client.json
+avp-client -config "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\client.json"
 ```
 
-С одноразовым приглашением выполните следующую команду в обычном PowerShell из папки с `avp-client.exe` и вставьте ссылку по запросу. Ввод скрыт.
+С одноразовым приглашением выполните следующую команду в обычном PowerShell и вставьте ссылку по запросу. Ввод скрыт.
 
 ```powershell
-.\avp-client.exe enroll
+avp-client enroll
 ```
 
 Клиент показывает полный путь к `client.json` после `Profile ready`. Подставьте этот путь в команду с `-config` выше и выполните её из PowerShell от имени администратора под той же учётной записью. Чтобы открыть каталог профилей, созданных по приглашению, выполните в PowerShell:
