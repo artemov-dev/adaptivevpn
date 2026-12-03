@@ -6,14 +6,8 @@
         default { throw 'AdaptiveVPN requires Windows x64 or ARM64.' }
     }
 
-    $token = $env:GH_TOKEN
-    if (-not $token) {
-        $secret = Read-Host 'GitHub token (Contents: read)' -AsSecureString
-        $token = [PSCredential]::new('github', $secret).GetNetworkCredential().Password
-    }
     $api = 'https://api.github.com/repos/artemov-dev/adaptivevpn'
-    $headers = @{ Authorization = "Bearer $token" }
-    $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.4" -Headers $headers
+    $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.4" -UseBasicParsing
     $package = "avp-windows-$architecture.zip"
     $asset = $release.assets | Where-Object { $_.name -eq $package }
     if (-not $asset -or $asset.digest -notmatch '^sha256:[0-9a-f]{64}$') {
@@ -28,8 +22,7 @@
         $avpZip = Join-Path $work $package
         $wintunZip = Join-Path $work 'wintun.zip'
 
-        $headers.Accept = 'application/octet-stream'
-        Invoke-WebRequest -UseBasicParsing -Uri "$api/releases/assets/$($asset.id)" -Headers $headers -OutFile $avpZip
+        Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $avpZip
         Invoke-WebRequest -UseBasicParsing -Uri 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $wintunZip
 
         $avpHash = $asset.digest.Substring('sha256:'.Length)
