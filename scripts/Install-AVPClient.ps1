@@ -1,8 +1,25 @@
 & {
     $ErrorActionPreference = 'Stop'
-    $architecture = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
-        'X64' { 'amd64' }
-        'Arm64' { 'arm64' }
+    if (-not [Environment]::Is64BitOperatingSystem) {
+        throw 'AdaptiveVPN requires Windows x64 or ARM64.'
+    }
+
+    $nativeArchitecture = $env:PROCESSOR_ARCHITEW6432
+    if (-not $nativeArchitecture) {
+        $nativeArchitecture = $env:PROCESSOR_ARCHITECTURE
+    }
+
+    # Prefer the Windows processor architecture when PowerShell is emulated.
+    $processorArchitecture = Get-CimInstance -ClassName Win32_Processor -Property Architecture -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty Architecture
+    switch ($processorArchitecture) {
+        9 { $nativeArchitecture = 'AMD64' }
+        12 { $nativeArchitecture = 'ARM64' }
+    }
+
+    $architecture = switch ($nativeArchitecture) {
+        'AMD64' { 'amd64' }
+        'ARM64' { 'arm64' }
         default { throw 'AdaptiveVPN requires Windows x64 or ARM64.' }
     }
 
