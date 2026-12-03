@@ -2,12 +2,25 @@
 
 AdaptiveVPN — VPN для собственного VPS. Клиенты подключаются по CONNECT-IP поверх HTTP/3. На Windows и Android правила сервера позволяют направлять выбранные IPv4-подсети напрямую. На Android из VPN также можно исключать отдельные приложения.
 
-**Текущий выпуск — v0.1.4.** Образ сервера доступен в публичном GHCR. Архивы для Linux и Windows на AMD64 и ARM64, включая мастер настройки VPS для Windows, и тестовый APK для Android 13 и новее находятся в GitHub Releases. Для скачивания этих файлов нужен доступ к репозиторию. [Файлы v0.1.4](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) · [Что изменилось](CHANGELOG.md)
+**Текущий выпуск — v0.1.4.** Образ сервера доступен в GHCR. Архивы для Linux и Windows на AMD64 и ARM64, включая мастер настройки VPS для Windows, и тестовый APK для Android 13 и новее доступны в GitHub Releases. [Скачать v0.1.4](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) · [Что изменилось](CHANGELOG.md)
 
 ## Быстрый старт в Windows
 
-1. Выполните [команду установки](docs/CLIENTS.md#установка-в-windows) в обычном PowerShell. Она запросит токен для закрытого выпуска GitHub, скачает клиент и Wintun и подготовит папку `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`.
-2. Для нового VPS понадобится клиент OpenSSH в Windows и доступ по SSH к серверу. Запустите `avp-setup.exe` из папки клиента, укажите SSH-адрес или алиас и нажмите «Установить». После успешной проверки нажмите «Открыть папку профиля». Если мастер уже закрыт, откройте каталог профилей из PowerShell и найдите `client.json` в подпапке нужного профиля.
+1. Выполните команду в обычном PowerShell. Она скачает AdaptiveVPN и Wintun для Windows x64 или ARM64, проверит SHA-256 и распакует комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`.
+
+   ```powershell
+   & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/3c770596df8b6100585caa58137346030c4e4234/scripts/Install-AVPClient.ps1')))
+   ```
+
+   Дождитесь сообщения `AdaptiveVPN is ready`. [Ручная установка и подробности](docs/CLIENTS.md#установка-в-windows)
+
+2. Если VPS ещё не настроен, запустите мастер из PowerShell. Он использует клиент OpenSSH в Windows.
+
+   ```powershell
+   & "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient\avp-setup.exe"
+   ```
+
+   Укажите SSH-адрес `пользователь@сервер` или алиас и нажмите «Установить». После успешной проверки нажмите «Открыть папку профиля» и скопируйте полный путь к `client.json`. Если мастер уже закрыт, каталог профилей можно открыть из PowerShell.
 
    ```powershell
    explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles"
