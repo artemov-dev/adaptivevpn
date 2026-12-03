@@ -3,6 +3,7 @@
 package policy
 
 import (
+	"bytes"
 	"io"
 	"net/netip"
 	"os"
@@ -37,6 +38,13 @@ func TestPolicyStoreConcurrentEdits(t *testing.T) {
 		!slices.Equal(doc.RUIPv4, start.RUIPv4) {
 		t.Fatalf("lost or duplicated an edit: %+v, %v", doc, err)
 	}
+	var apps bytes.Buffer
+	if err := Admin(t.Context(), dir, []string{"list-apps"}, &apps); err != nil {
+		t.Fatal(err)
+	}
+	if want := names[1] + "\n" + names[0] + "\n"; apps.String() != want {
+		t.Fatalf("list-apps printed %q, want %q", apps.String(), want)
+	}
 	for _, name := range names {
 		if err := Admin(t.Context(), dir, []string{"remove-app", name}, io.Discard); err != nil {
 			t.Fatal(err)
@@ -45,6 +53,10 @@ func TestPolicyStoreConcurrentEdits(t *testing.T) {
 	doc, err = Read(path)
 	if err != nil || doc.Revision != 5 || doc.ExcludedApps == nil || len(doc.ExcludedApps) != 0 {
 		t.Fatalf("unexpected policy after removals: %+v, %v", doc, err)
+	}
+	apps.Reset()
+	if err := Admin(t.Context(), dir, []string{"list-apps"}, &apps); err != nil || apps.Len() != 0 {
+		t.Fatalf("list-apps on an empty list printed %q, error %v", apps.String(), err)
 	}
 	bad := doc
 	bad.RUIPv4 = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}

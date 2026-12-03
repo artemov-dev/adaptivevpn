@@ -1,269 +1,191 @@
 # AdaptiveVPN
 
-AdaptiveVPN — VPN для собственного VPS. Клиенты подключаются по CONNECT-IP поверх HTTP/3. На Windows и Android правила сервера позволяют направлять выбранные IPv4-подсети напрямую. На Android из VPN также можно исключать отдельные приложения.
+VPN для собственного VPS. Windows и Android могут направлять трафик к подсетям из списка RU напрямую. На Android администратор также может исключить из VPN отдельные приложения.
 
-**Текущий выпуск — v0.1.5.** Образ сервера доступен в GHCR, архивы для Linux и Windows на AMD64 и ARM64 — в GitHub Releases. Для Android 13 и новее доступен тестовый APK v0.1.4. [Скачать v0.1.5](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5) · [Android Preview](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) · [Что изменилось](CHANGELOG.md)
+[Выпуск v0.1.5 для Windows и Linux](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5) · [Android Preview](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) · [Журнал изменений](CHANGELOG.md)
+
+Команды с сохранённым VPS относятся к готовящемуся выпуску. С v0.1.5 используйте [явный SSH-алиас](docs/DEPLOYMENT.md#ssh-алиас-и-vps-по-умолчанию).
 
 ## Быстрый старт в Windows
 
-### Установите клиент
+### Установка инструментов
 
-Выполните команду в обычном PowerShell. Она скачает AdaptiveVPN v0.1.5 и Wintun для Windows x64 или ARM64, проверит SHA-256 и распакует комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. Если установлена другая версия, используйте [режим переустановки](docs/CLIENTS.md#обновление-клиента-в-windows).
+Выполните в обычном PowerShell.
 
 ```powershell
 & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1')))
 ```
 
-Дождитесь сообщения `AdaptiveVPN is ready`. Установщик добавит папку клиента в пользовательский `Path`. Команды `avp-admin` и `avp-client` можно запускать из любой папки, в том числе в текущем PowerShell. [Ручная установка и подробности](docs/CLIENTS.md#установка-в-windows)
+[Переустановка клиента](docs/CLIENTS.md#обновление-клиента-в-windows) · [Удаление клиента](docs/CLIENTS.md#удаление-клиента-в-windows)
 
 ### Параметры VPS
 
-С готовым профилем или приглашением можно сразу перейти к подключению. Для установки или управления VPS задайте параметры в обычном PowerShell и выполняйте команды для сервера в том же окне.
-
-**Установите `$target`.** Замените `admin@vpn.example.org` своим SSH-адресом или алиасом и выполните строку.
+[Настройте SSH-алиас](docs/DEPLOYMENT.md#ssh-алиас-и-vps-по-умолчанию) с адресом, пользователем и портом VPS. Сохраните алиас один раз.
 
 ```powershell
-$target = 'admin@vpn.example.org'
+avp-admin target set avp-vps
 ```
 
-В том же окне задайте порты.
+Команда `avp-admin status avp-test` использует указанный алиас только для этого вызова.
 
-```powershell
-$sshPort = 0
-$vpnPort = 443
+### Установка и удаление сервера
 
-$sshArgs = @()
-if ($sshPort -gt 0) {
-    $sshArgs = @('-p', $sshPort)
-}
-```
-
-`$sshPort = 0` оставляет настройки OpenSSH, включая порт из SSH-алиаса. Для явного порта введите, например, `2222`. `$vpnPort` задаёт входящий UDP-порт при первой установке AdaptiveVPN. Если откроете новое окно для управления VPS, заново выполните оба блока.
-
-| Что у вас есть | Куда перейти |
-| --- | --- |
-| Новый VPS или сервер без AdaptiveVPN | [Установите сервер и создайте профиль](#новый-vps-или-сервер-без-adaptivevpn) |
-| Работающий AdaptiveVPN и профиль `client.json` | [Подключитесь с профилем](#подключение-с-профилем) |
-| Работающий AdaptiveVPN и одноразовая ссылка | [Получите профиль по приглашению](#подключение-по-приглашению) |
-| Работающий AdaptiveVPN и SSH-доступ, но профиля и ссылки нет | [Выпустите приглашение](#как-выпустить-приглашение) |
-| Работающий AdaptiveVPN, без профиля и доступа по SSH | Попросите владельца VPS прислать профиль для вашего устройства или одноразовое приглашение |
-
-### Новый VPS или сервер без AdaptiveVPN
-
-Если VPS ещё нет, создайте его у провайдера. Подойдёт Debian или Ubuntu на AMD64 или ARM64 с публичным IPv4 и доступом к `/dev/net/tun`. Нужны SSH-пользователь с правами `root` или `sudo`, вход по ключу или паролю и доступ сервера к репозиториям пакетов и `ghcr.io`. В правилах провайдера и действующем межсетевом экране VPS разрешите входящий SSH и `443/UDP` для VPN. Если `443/UDP` уже занят, разрешите свободный UDP-порт и укажите его в [параметрах VPS](#параметры-vps).
-
-В PowerShell проверьте наличие `ssh.exe` командой `Get-Command ssh.exe`. Если клиента нет, установите компонент из PowerShell от имени администратора, затем вернитесь к обычному PowerShell. [Установка OpenSSH в Windows](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse)
-
-```powershell
-Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
-```
-
-Проверьте вход с Windows. При первом входе сверьте отпечаток ключа хоста по данным провайдера.
-
-```powershell
-ssh.exe @sshArgs $target
-```
-
-В SSH-сеансе проверьте `/dev/net/tun` командой `ls -l /dev/net/tun`. Если вошли под обычным пользователем, проверьте права через `sudo -v`. Выйдите из SSH командой `exit`.
-
-Вернувшись в PowerShell, выполните установку с заданными параметрами. Если ключ хранится вне стандартных путей OpenSSH, настройте его в SSH-алиасе или передайте `-identity` с путём к ключу перед `$target` в командах `avp-admin`. Если публичный адрес VPN отличается от хоста из SSH-конфигурации, укажите его в `setup` через `-vpn-host`.
+Для нового VPS откройте входящий `443/UDP` и выполните установку с компьютера владельца. [Требования, SSH и выбор порта](docs/DEPLOYMENT.md#установка-через-powershell)
 
 ```powershell
 $profileDir = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps"
-avp-admin setup -ssh-port $sshPort -port $vpnPort -output $profileDir $target
-if ($LASTEXITCODE -eq 0) {
-    avp-admin policy refresh-ru -ssh-port $sshPort $target
-}
+avp-admin setup -output $profileDir
 ```
 
-`setup` установит Docker и Compose при необходимости, запустит сервер и проверит VPN-рукопожатие. После `Setup complete` и успешной загрузки списка RU переходите к подключению с созданным `client.json`. Если setup сохранил профиль, но рукопожатие не прошло, проверьте UDP-порт и повторите те же параметры с тем же каталогом. Для другого VPS выберите отдельный каталог `-output`. [Требования и параметры установки](docs/DEPLOYMENT.md#установка)
-
-Если `setup` сообщает `the profile directory belongs to another VPN endpoint`, посмотрите сохранённый адрес и порт:
+После установки [обновите список подсетей RU](#подсети-ru-и-исключения-android). Для удаления сервера с сохранением резервной копии на VPS используйте `uninstall`. Команда готовится к следующему выпуску. [Удаление сервера](docs/DEPLOYMENT.md#удаление-сервера)
 
 ```powershell
-Get-Content -LiteralPath "$profileDir\.endpoint"
+avp-admin uninstall
 ```
 
-Для прежнего VPS используйте прежний адрес VPN и UDP-порт. Если на том же сервере AdaptiveVPN уже работает и есть `client.json`, [подключитесь с профилем](#подключение-с-профилем). Для нового VPS задайте другой `$profileDir`, например `"$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps-2"`, и снова выполните `setup` с ним.
+### Приглашение для устройства
 
-### Подключение с профилем
-
-Если профиль выдан администратором, сохраните `client.json`, сертификаты и ключ устройства в одном каталоге. Если профиль пришёл в ZIP, распакуйте весь архив. Чтобы найти уже сохранённые в каталоге AdaptiveVPN профили, выведите полные пути через PowerShell:
+Включите регистрацию один раз, затем выдайте отдельную ссылку для каждого устройства. [Требования для регистрации](docs/DEPLOYMENT.md#включение-регистрации-через-avp-admin)
 
 ```powershell
-Get-ChildItem "$env:LOCALAPPDATA\AdaptiveVPN" -Filter client.json -File -Recurse |
-    Select-Object -ExpandProperty FullName
+avp-admin invite enable
+avp-admin invite create -name 'Домашний Android' -ttl 30m
 ```
 
-Откройте PowerShell от имени администратора под той же учётной записью. Пример использует профиль, созданный в разделе про новый VPS. Для профиля от администратора или по приглашению подставьте полный путь к своему `client.json`.
+### Подключение устройства
 
-```powershell
-$profile = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\client.json"
-avp-client -config $profile
-```
-
-### Подключение по приглашению
-
-В обычном PowerShell выполните:
+**Windows.** Если у вас одноразовая ссылка, выполните команду в обычном PowerShell и вставьте ссылку.
 
 ```powershell
 avp-client enroll
 ```
 
-Вставьте полученную одноразовую ссылку и нажмите `Enter`. Ввод скрыт. Клиент создаст ключ устройства и покажет путь `Profile ready: …\client.json`. Возьмите этот путь для [подключения с профилем](#подключение-с-профилем). Если ссылка истекла или уже использована на другом устройстве, запросите новую.
-
-### Как выпустить приглашение
-
-На работающем VPS нужна версия AdaptiveVPN v0.1.4 или новее с включённой регистрацией. Проверьте состояние сервера из окна PowerShell, в котором задали [параметры VPS](#параметры-vps).
+Клиент выведет путь к `client.json`. В PowerShell от имени администратора под той же учётной записью запустите клиент со своим профилем. Пример использует профиль владельца.
 
 ```powershell
-avp-admin status -ssh-port $sshPort $target
+avp-client -config "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\client.json"
 ```
 
-Если на VPS уже установлена v0.1.4 или новее, обновите Windows-клиент до v0.1.5 и переходите к включению регистрации. Повторный `setup` заменяет стандартный Compose-файл и может убрать настройки регистрации. [Обновление клиента Windows](docs/CLIENTS.md#обновление-клиента-в-windows)
+**Android.** В AdaptiveVPN нажмите «Ввести приглашение», вставьте ссылку и нажмите «Подключить». [Установка и подключение на Android](docs/CLIENTS.md#android)
 
-Если на VPS версия ниже v0.1.4, сохраните его данные и выполните команды обновления сервера. На v0.1.3 команда `invite create` выводит `Usage of avp-server` и завершается с кодом `2`. [Резервная копия и обновление VPS](docs/DEPLOYMENT.md#обслуживание-и-обновление)
+### Отзыв доступа устройства
+
+Найдите устройство в списке и подставьте его полный ID вместо `DEVICE_ID`.
 
 ```powershell
-avp-admin update -version 0.1.5 -ssh-port $sshPort $target
-avp-admin status -ssh-port $sshPort $target
+avp-admin device list
+avp-admin device revoke -id DEVICE_ID
 ```
 
-Проверьте RU-политику командой `avp-admin policy show -ssh-port $sshPort $target`. Если снимка ещё нет, загрузите его командой `avp-admin policy refresh-ru -ssh-port $sshPort $target`.
-
-`update` меняет образ и сохраняет серверную конфигурацию. Если `invite create` или `device list` сообщает `enrollment is disabled`, включите регистрацию перед выдачей ссылки.
-
-В `avp-admin` v0.1.5 включите регистрацию прямо из PowerShell. Команда сохраняет резервную копию и кратковременно прерывает активные сеансы при перезапуске контейнера. [Параметры команды и требования](docs/DEPLOYMENT.md#включение-регистрации-через-avp-admin)
+### Подсети RU и исключения Android
 
 ```powershell
-avp-admin invite enable -ssh-port $sshPort $target
+avp-admin policy refresh-ru
+avp-admin policy list-apps
+avp-admin policy add-app com.example.app
 ```
 
-<details>
-<summary>Ручное включение регистрации с avp-admin v0.1.4</summary>
+Подставьте имя пакета Android вместо `com.example.app`. Для `list-apps` нужны `avp-admin` и сервер новее v0.1.5. В v0.1.5 используйте `avp-admin policy show avp-vps`. [Управление правилами](docs/DEPLOYMENT.md#политика-маршрутизации-на-vps)
 
-После первого `setup` профиль владельца работает сразу. Для выдачи приглашений администратор отдельно включает регистрацию. Подключитесь из того же PowerShell командой `ssh.exe @sshArgs $target`. Выполните команды ниже **на VPS** от `root`. Если вошли как обычный пользователь с правами `sudo`, сначала откройте root-оболочку через `sudo -i`. Этот раздел применяется при первом включении. Если `enrollment` уже настроен, переходите к выдаче ссылки.
+## Быстрый старт в Linux
 
-Сохраните параметры работающего сервера. Для отката понадобится путь, который выведет команда.
+### Установка инструментов в Linux
 
-```sh
-cd /var/lib/adaptivevpn
-backup=$(mktemp -d /root/adaptivevpn-before-enrollment.XXXXXX)
-cp -p .env compose.yaml data/server/config.json "$backup/"
-printf '%s\n' "$backup"
-```
-
-Создайте ключ и сертификат промежуточного центра для регистрации.
+Выполните блок в терминале. Он скачает архив для вашей архитектуры, проверит SHA-256 и установит команды в `~/.local/bin`.
 
 ```sh
 (
-set -e
-cd /var/lib/adaptivevpn
-umask 077
-test ! -e data/server/enrollment.key
-test ! -e data/server/enrollment.pem
-work=$(mktemp -d)
-trap 'rm -f -- "$work/issuer.csr" "$work/issuer.ext"; rmdir -- "$work"' EXIT
-install -d -m 0700 data/enrollment
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out data/server/enrollment.key
-openssl req -new -key data/server/enrollment.key -subj '/CN=AdaptiveVPN enrollment issuer' -out "$work/issuer.csr"
-cat > "$work/issuer.ext" <<'EOF'
-basicConstraints=critical,CA:TRUE,pathlen:0
-keyUsage=critical,keyCertSign,cRLSign
-extendedKeyUsage=clientAuth
-EOF
-openssl x509 -req -in "$work/issuer.csr" -extfile "$work/issuer.ext" \
-  -CA data/pki/client-ca.pem -CAkey data/pki/client-ca.key \
-  -set_serial "0x$(openssl rand -hex 16)" -days 365 -out data/server/enrollment.pem
-install -m 0644 data/pki/server-ca.pem data/server/server-ca.pem
-)
+    set -eu
+    case "$(uname -m)" in
+        x86_64) arch=amd64 ;;
+        aarch64|arm64) arch=arm64 ;;
+        *) printf '%s\n' 'AdaptiveVPN supports Linux AMD64 and ARM64' >&2; exit 1 ;;
+    esac
+
+    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.5
+    archive="avp-linux-$arch.tar.gz"
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+
+    cd "$work"
+    curl -fsSL "$release/$archive" -o "$archive"
+    curl -fsSL "$release/SHA256SUMS" -o SHA256SUMS
+    sha256sum --ignore-missing -c SHA256SUMS
+    tar -xzf "$archive" avp-admin avp-client
+    install -d "$HOME/.local/bin"
+    install -m 0755 avp-admin avp-client "$HOME/.local/bin/"
+) && export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Добавьте в `data/server/config.json` поле `enrollment` верхнего уровня. Отделите его запятой от соседних полей JSON. Проверьте маршруты командой `ip -4 route` и выберите свободную частную подсеть с префиксом от `/24` до `/30` вне этих маршрутов и адресов `devices`. DNS-резолвер должен быть доступен через VPS.
+[Переустановка и удаление клиента в Linux](docs/CLIENTS.md#обновление-и-удаление-клиента-в-linux)
 
-```json
-"enrollment": {
-  "state_dir": "/var/lib/adaptivevpn/enrollment",
-  "issuer_cert_file": "enrollment.pem",
-  "issuer_key_file": "enrollment.key",
-  "server_ca_file": "server-ca.pem",
-  "ipv4_pool": "10.73.1.0/29",
-  "ipv4_dns_servers": ["9.9.9.9"]
-}
-```
+### Параметры VPS в Linux
 
-В `compose.yaml` добавьте строку в список `services.avp-server.volumes` рядом с существующим томом `./data/server`.
-
-```yaml
-- ./data/enrollment:/var/lib/adaptivevpn/enrollment:rw
-```
-
-Проверьте Compose-конфигурацию и пересоздайте контейнер. На время пересоздания активные сеансы прервутся.
+[Настройте SSH-алиас](docs/DEPLOYMENT.md#ssh-алиас-и-vps-по-умолчанию) с адресом, пользователем и портом VPS. Сохраните алиас один раз.
 
 ```sh
-docker compose --env-file .env -f compose.yaml config -q && \
-  docker compose --env-file .env -f compose.yaml up -d --force-recreate --wait
+avp-admin target set avp-vps
 ```
 
-Если контейнер не запускается, подставьте в `$backup` ранее сохранённый путь и выполните откат на VPS:
+### Установка и удаление сервера в Linux
+
+Для нового VPS откройте входящий `443/UDP` и выполните установку с компьютера владельца. [Требования, SSH и выбор порта](docs/DEPLOYMENT.md#установка)
 
 ```sh
-cd /var/lib/adaptivevpn
-backup=/root/adaptivevpn-before-enrollment.XXXXXX
-cp -p "$backup/.env" "$backup/compose.yaml" .
-cp -p "$backup/config.json" data/server/config.json
-docker compose --env-file .env -f compose.yaml up -d --force-recreate --pull never --wait
+profile_dir="${XDG_CONFIG_HOME:-$HOME/.config}/adaptivevpn/owner-profiles/vps"
+avp-admin setup -output "$profile_dir"
 ```
 
-После успешного включения выйдите из root-оболочки и SSH, затем выпустите приглашение с Windows. [Подробности регистрации](docs/DEPLOYMENT.md#приглашения-для-устройств)
-
-</details>
-
-Вернувшись в PowerShell, выпустите приглашение с теми же `$target` и `$sshPort`:
-
-```powershell
-avp-admin invite create -name 'Windows' -ttl 30m -ssh-port $sshPort $target
-```
-
-Скопируйте одноразовую ссылку из вывода. Она действует 30 минут. Передайте её получателю лично или [зарегистрируйте своё устройство](#подключение-по-приглашению).
-
-### Проверка подключения
-
-После запуска клиента дождитесь `AdaptiveVPN tunnel active`. Оставьте это окно открытым. Из другого PowerShell проверьте внешний IPv4, например `curl.exe -4 https://api.ipify.org`. Для запроса, который идёт через туннель, внешний адрес должен совпасть с адресом VPS. Адреса из списка RU идут напрямую. [Проверка внешнего IPv4](https://www.ipify.org/)
-
-Для отключения нажмите `Ctrl+C` в окне клиента и проверьте, что интернет снова работает через обычное подключение. Если клиент не подключается, проверьте `status`, UDP-порт VPS и наличие RU-политики. Флаг `-session-only` вместе с `-config` проверяет сессию без изменения маршрутов Windows. [Диагностика подключения](docs/CLIENTS.md#проверка-подключения)
-
-### Удаление Windows-клиента
-
-Остановите VPN через `Ctrl+C` и закройте мастер настройки, если он открыт. Запустите тот же скрипт с параметром `-Action Uninstall` в обычном PowerShell.
-
-```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1'))) -Action Uninstall
-```
-
-Скрипт удалит четыре файла программы из стандартной папки установки и её запись из пользовательского `Path`. Профили, ключи и остальные файлы сохранятся, в том числе если они лежат в папке клиента.
-
-## Быстрый старт в Linux и WSL
-
-Понадобится VPS на Debian или Ubuntu с публичным IPv4, доступом по SSH с правами `root` или `sudo` и открытым входящим `443/UDP`. На управляющем компьютере откройте Linux или WSL. Скачайте архив для его архитектуры и файл `SHA256SUMS` из релиза в отдельный каталог. Например, для AMD64 выполните:
+После установки [обновите список подсетей RU](#подсети-ru-и-исключения-android-в-linux). Для удаления сервера с сохранением резервной копии на VPS используйте `uninstall`. Команда готовится к следующему выпуску. [Удаление сервера](docs/DEPLOYMENT.md#удаление-сервера)
 
 ```sh
-sha256sum --ignore-missing -c SHA256SUMS && tar -xzf avp-linux-amd64.tar.gz
-./avp-admin setup admin@vpn.example.org
-sudo ./avp-client -config ./avp-profile/client.json
+avp-admin uninstall
 ```
 
-Замените `admin@vpn.example.org` своим SSH-пользователем и адресом VPS. Установщик настроит Docker Compose на сервере и сохранит профиль в `avp-profile/`. После подключения ваш внешний IPv4 должен совпасть с адресом VPS. Для отключения нажмите `Ctrl+C`. Храните профиль в закрытом каталоге, поскольку в нём находится ключ устройства. [Требования, установка и обновление](docs/DEPLOYMENT.md)
+### Приглашение для устройства в Linux
 
-## Документация
+Включите регистрацию один раз, затем выдайте отдельную ссылку для каждого устройства. [Требования для регистрации](docs/DEPLOYMENT.md#включение-регистрации-через-avp-admin)
 
-| Задача | Руководство |
-| --- | --- |
-| Подключить Linux, Windows или Android | [Клиенты](docs/CLIENTS.md) |
-| Настроить маршрутизацию, выдать приглашение или обновить сервер | [Управление VPS](docs/DEPLOYMENT.md) |
-| Понять назначение компонентов, собрать и проверить проект | [Архитектура и сборка](docs/ARCHITECTURE.md) |
-| Подготовить профиль или изучить API | [Протокол и конфигурация](docs/PROTOCOL.md) |
-| Проверить гарантии и ограничения | [Модель угроз](docs/THREAT_MODEL.md) |
-| Посмотреть планы разработки | [Дорожная карта](ROADMAP.md) |
+```sh
+avp-admin invite enable
+avp-admin invite create -name 'Домашний Linux' -ttl 30m
+```
 
-Туннель передаёт IPv4. Для соединения с VPS требуется доступный UDP-порт. Поддержка альтернативного транспорта запланирована в дорожной карте.
+### Подключение устройства в Linux
+
+Если у вас одноразовая ссылка, выполните команду от своего пользователя и вставьте ссылку. Для импорта приглашений нужен Linux-клиент новее v0.1.5.
+
+```sh
+avp-client enroll
+```
+
+Клиент выведет путь к `client.json`. Запустите VPN со своим профилем. Пример использует профиль владельца. Для отключения нажмите `Ctrl+C`. [Подключение в Linux и WSL](docs/CLIENTS.md#подключение-в-linux)
+
+```sh
+sudo "$HOME/.local/bin/avp-client" -config "${XDG_CONFIG_HOME:-$HOME/.config}/adaptivevpn/owner-profiles/vps/client.json"
+```
+
+### Отзыв доступа устройства в Linux
+
+Найдите устройство в списке и подставьте его полный ID вместо `DEVICE_ID`.
+
+```sh
+avp-admin device list
+avp-admin device revoke -id DEVICE_ID
+```
+
+### Подсети RU и исключения Android в Linux
+
+```sh
+avp-admin policy refresh-ru
+avp-admin policy list-apps
+avp-admin policy add-app com.example.app
+```
+
+Подставьте имя пакета Android вместо `com.example.app`. Для `list-apps` нужны `avp-admin` и сервер новее v0.1.5. В v0.1.5 используйте `avp-admin policy show avp-vps`. [Управление правилами](docs/DEPLOYMENT.md#политика-маршрутизации-на-vps)
+
+## Справка
+
+- [Сервер, SSH, обновление и диагностика](docs/DEPLOYMENT.md)
+- [Клиенты Windows, Linux и Android](docs/CLIENTS.md)
+- [Архитектура и сборка](docs/ARCHITECTURE.md) · [Протокол](docs/PROTOCOL.md) · [Модель угроз](docs/THREAT_MODEL.md) · [Дорожная карта](ROADMAP.md)

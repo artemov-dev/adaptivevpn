@@ -172,13 +172,26 @@ def exercise(image, work):
             return run(work / "avp-admin", action, *ssh_args, *flags, target, timeout=100,
                        env={**os.environ, "AVP_SSH": shutil.which("ssh")})
 
+        def policy_command(action, *arguments):
+            return run(work / "avp-admin", "policy", action, *ssh_args, target, *arguments)
+
+        admin_env = {**os.environ, "XDG_CONFIG_HOME": str(work / "admin-config"), "AVP_SSH": shutil.which("ssh")}
+
+        def admin(*arguments):
+            return run(work / "avp-admin", *arguments, env=admin_env, timeout=100)
+
+        admin("target", "set", "unused.invalid")
+        assert "healthy" in admin("status", *ssh_args, target)
+        assert admin("target", "show").strip() == "Default VPS: unused.invalid"
+        admin("target", "set", target)
+        assert "healthy" in admin("status", *ssh_args)
+        print("Saved VPS and explicit SSH destination override passed", flush=True)
+
         policy_date = os.environ.get("AVP_TEST_POLICY_DATE")
         if policy_date:
             policy_path = f"{STATE}/data/server/policy"
             cache_path = work / "policy-cache.json"
             package = "dev.adaptivevpn.routing.excluded"
-            def policy_command(action, *arguments):
-                return run(work / "avp-admin", "policy", action, *ssh_args, target, *arguments)
             def sync_policy():
                 return run(work / "avp-client", "-config", profile / "client.json", "-policy-cache", cache_path)
 
@@ -289,11 +302,76 @@ exec /usr/bin/docker "$@"
         enrolled_container = run(*compose, "ps", "-q").strip()
         assert "Enrollment is already enabled" in run(*command, target, timeout=30)
         assert run(*compose, "ps", "-q").strip() == enrolled_container
-        assert run(work / "avp-admin", "invite", "create", *ssh_args, "-name", "test-Windows", target).strip().startswith("adaptivevpn://invite#")
+        invite = run(work / "avp-admin", "invite", "create", *ssh_args, "-name", "test-Linux", target)
+        assert invite.strip().startswith("adaptivevpn://invite#")
+        user_config = work / "linux-config"
+        environment = {**os.environ, "XDG_CONFIG_HOME": str(user_config)}
+        result = run(work / "avp-client", "enroll", input=invite, env=environment)
+        enrolled_profile = Path(result.strip().removeprefix("Profile ready: "))
+        assert enrolled_profile.is_relative_to(user_config / "adaptivevpn" / "profiles")
+        assert enrolled_profile.is_file() and (enrolled_profile.parent / "device.key").stat().st_mode & 0o077 == 0
+        assert run(work / "avp-client", "enroll", input=invite, env=environment) == result
+        check_traffic(network, work, enrolled_profile.parent)
         assert run("docker", "exec", vps, "cat", f"{STATE}/.env") == updated_env
         check_traffic(network, work, profile)
         assert snapshot(profile) == state
-        print("SSH enrollment activation, rollback, repeat activation and invitation creation passed", flush=True)
+        print("SSH enrollment activation, rollback, invitation import and VPN traffic in Linux passed", flush=True)
+
+        if not policy_date:
+            policy_path = f"{STATE}/data/server/policy"
+            initial_policy = {"schema_version": 1, "revision": 1, "ru_date": "2026-11-29",
+                              "ru_ipv4": ["2.56.24.0/23"], "android_excluded_packages": []}
+            run("docker", "exec", "-i", vps, "sh", "-ec",
+                'mkdir -p "$1"; cat >"$1/current.json"', "test", policy_path,
+                input=json.dumps(initial_policy))
+        package = "dev.adaptivevpn.routing.excluded"
+        assert admin("policy", "list-apps", *ssh_args) == ""
+        admin("policy", "add-app", *ssh_args, package)
+        assert admin("policy", "list-apps", *ssh_args).splitlines() == [package]
+        assert json.loads(policy_command("show"))["android_excluded_packages"] == [package]
+        policy_command("remove-app", package)
+        assert policy_command("list-apps") == ""
+        print("SSH Android exclusions listing, addition and removal passed", flush=True)
+
+        # Record the systemd operations in the disposable VPS without starting systemd.
+        systemctl = "/usr/local/bin/systemctl"
+        run("docker", "exec", "-i", vps, "sh", "-ec",
+            f"mkdir -p /run/systemd/system /etc/systemd/system; cat > {systemctl}; chmod 0755 {systemctl}",
+            input='#!/bin/sh\nprintf "%s\\n" "$*" >> /run/avp-systemctl.log\n')
+        run(work / "avp-admin", "policy", "enable-refresh", *ssh_args, target)
+        timer = "adaptivevpn-policy-refresh.timer"
+        service = "adaptivevpn-policy-refresh.service"
+        before_config = run("docker", "exec", vps, "cat", f"{STATE}/data/server/config.json")
+
+        # A foreign unit with a reserved name must be left intact.
+        unit = f"/etc/systemd/system/{timer}"
+        run("docker", "exec", "-i", vps, "tee", unit, input="foreign unit\n")
+        failed = subprocess.run([work / "avp-admin", "uninstall", *ssh_args, target],
+                                capture_output=True, text=True, timeout=30)
+        assert failed.returncode == 1 and "Refresh file already exists" in failed.stderr, failed.stderr
+        assert "healthy" in manage("status")
+        assert run("docker", "exec", vps, "cat", unit) == "foreign unit\n"
+        run("docker", "exec", vps, "unlink", unit)
+        run(work / "avp-admin", "policy", "enable-refresh", *ssh_args, target)
+
+        result = manage("uninstall")
+        backup = result.strip().splitlines()[-1].removeprefix("AdaptiveVPN removed. Server data: ")
+        assert backup.startswith(f"{STATE}-backup.") and backup.endswith("/adaptivevpn"), result
+        assert run("docker", "exec", vps, "stat", "-c", "%a", str(Path(backup).parent)).strip() == "700"
+        assert run("docker", "exec", vps, "cat", f"{backup}/data/server/config.json") == before_config
+        assert run("docker", "exec", vps, "cat", f"{backup}/.env") == updated_env
+        assert run("docker", "exec", vps, "sha256sum", f"{backup}/data/pki/client-ca.key")
+        assert run("docker", "exec", vps, "docker", "ps", "-aq", "--filter",
+                   "label=com.docker.compose.project=adaptivevpn") == ""
+        assert run("docker", "exec", vps, "ls", "-A", STATE).splitlines() == [".lock"]
+        log = run("docker", "exec", vps, "cat", "/run/avp-systemctl.log")
+        assert f"disable --now {timer}" in log and f"stop {service}" in log, log
+        for name in (timer, service):
+            run("docker", "exec", vps, "test", "!", "-e", f"/etc/systemd/system/{name}")
+            run("docker", "exec", vps, "test", "-f", f"{Path(backup).parent}/systemd/{name}")
+        assert "already removed" in manage("uninstall")
+        assert snapshot(profile) == state
+        print("SSH uninstall, backup, policy timer cleanup and repeat uninstall passed", flush=True)
 
 
 def main():
