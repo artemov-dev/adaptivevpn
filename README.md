@@ -2,16 +2,16 @@
 
 AdaptiveVPN — VPN для собственного VPS. Клиенты подключаются по CONNECT-IP поверх HTTP/3. На Windows и Android правила сервера позволяют направлять выбранные IPv4-подсети напрямую. На Android из VPN также можно исключать отдельные приложения.
 
-**Текущий выпуск — v0.1.4.** Образ сервера доступен в GHCR. Архивы для Linux и Windows на AMD64 и ARM64 и тестовый APK для Android 13 и новее доступны в GitHub Releases. [Скачать v0.1.4](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) · [Что изменилось](CHANGELOG.md)
+**Текущий выпуск — v0.1.5.** Образ сервера доступен в GHCR, архивы для Linux и Windows на AMD64 и ARM64 — в GitHub Releases. Для Android 13 и новее доступен тестовый APK v0.1.4. [Скачать v0.1.5](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5) · [Android Preview](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) · [Что изменилось](CHANGELOG.md)
 
 ## Быстрый старт в Windows
 
 ### Установите клиент
 
-Выполните команду в обычном PowerShell. Она скачает AdaptiveVPN и Wintun для Windows x64 или ARM64, проверит SHA-256 и распакует комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`.
+Выполните команду в обычном PowerShell. Она скачает AdaptiveVPN v0.1.5 и Wintun для Windows x64 или ARM64, проверит SHA-256 и распакует комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. Если клиент уже установлен, сначала [сохраните папку предыдущей версии](docs/CLIENTS.md#обновление-клиента-в-windows).
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/5c7de210bb5a746c7b165d8a9930759bebd54fe5/scripts/Install-AVPClient.ps1')))
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1')))
 ```
 
 Дождитесь сообщения `AdaptiveVPN is ready`. [Ручная установка и подробности](docs/CLIENTS.md#установка-в-windows)
@@ -122,12 +122,12 @@ Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
 .\avp-admin.exe status -ssh-port $sshPort $target
 ```
 
-Если версия сервера ниже v0.1.4, сохраните его данные перед обновлением. Для стандартной установки через Compose используйте `update`. Повторный `setup` заменяет стандартный Compose-файл и может убрать настройки регистрации. [Резервная копия и обновление VPS](docs/DEPLOYMENT.md#обслуживание-и-обновление)
+Если на VPS уже установлена v0.1.4 или новее, установите `avp-admin.exe` v0.1.5 на Windows и переходите к включению регистрации. Повторный `setup` заменяет стандартный Compose-файл и может убрать настройки регистрации. [Обновление клиента Windows](docs/CLIENTS.md#обновление-клиента-в-windows)
 
-На сервере v0.1.3 команда `invite create` выводит `Usage of avp-server` и завершается с кодом `2`. Поддержка приглашений появилась в v0.1.4.
+Если на VPS версия ниже v0.1.4, сохраните его данные и выполните команды обновления сервера. На v0.1.3 команда `invite create` выводит `Usage of avp-server` и завершается с кодом `2`. [Резервная копия и обновление VPS](docs/DEPLOYMENT.md#обслуживание-и-обновление)
 
 ```powershell
-.\avp-admin.exe update -version 0.1.4 -ssh-port $sshPort $target
+.\avp-admin.exe update -version 0.1.5 -ssh-port $sshPort $target
 .\avp-admin.exe status -ssh-port $sshPort $target
 ```
 
@@ -135,14 +135,14 @@ Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
 
 `update` меняет образ и сохраняет серверную конфигурацию. Если `invite create` или `device list` сообщает `enrollment is disabled`, включите регистрацию перед выдачей ссылки.
 
-В сборках `avp-admin.exe` с командой `invite enable` настройка запускается прямо из PowerShell. Команда сохраняет резервную копию и перезапускает контейнер. Для выпущенного Windows-архива v0.1.4 доступны ручные шаги в блоке ниже. [Параметры команды и требования](docs/DEPLOYMENT.md#включение-регистрации-через-avp-admin)
+В `avp-admin.exe` v0.1.5 включите регистрацию прямо из PowerShell. Команда сохраняет резервную копию и кратковременно прерывает активные сеансы при перезапуске контейнера. [Параметры команды и требования](docs/DEPLOYMENT.md#включение-регистрации-через-avp-admin)
 
 ```powershell
 .\avp-admin.exe invite enable -ssh-port $sshPort $target
 ```
 
 <details>
-<summary>Если регистрация по приглашениям на VPS выключена</summary>
+<summary>Ручное включение регистрации с avp-admin v0.1.4</summary>
 
 После первого `setup` профиль владельца работает сразу. Для выдачи приглашений администратор отдельно включает регистрацию. Подключитесь из того же PowerShell командой `ssh.exe @sshArgs $target`. Выполните команды ниже **на VPS** от `root`. Если вошли как обычный пользователь с правами `sudo`, сначала откройте root-оболочку через `sudo -i`. Этот раздел применяется при первом включении. Если `enrollment` уже настроен, переходите к выдаче ссылки.
 

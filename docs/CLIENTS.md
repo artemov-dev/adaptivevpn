@@ -4,7 +4,7 @@
 
 ## Linux и WSL
 
-Возьмите `avp-client` для своей архитектуры из [выпуска v0.1.4](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4). Положите `client.json`, сертификаты и ключ в один каталог. При установке собственного VPS этот каталог создаёт `avp-admin setup`. В Linux или WSL2 нужен доступ к `/dev/net/tun`.
+Скачайте архив для своей архитектуры и распакуйте `avp-client`. Положите `client.json`, сертификаты и ключ в один каталог. При установке собственного VPS этот каталог создаёт `avp-admin setup`. В Linux или WSL2 нужен доступ к `/dev/net/tun`. [Выпуск v0.1.5](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5)
 
 ```sh
 sudo ./avp-client -config ./avp-profile/client.json
@@ -19,16 +19,28 @@ sudo ./avp-client -config ./avp-profile/client.json
 Откройте обычный PowerShell. Вставьте команду и нажмите `Enter`. Команда работает без входа в GitHub, WSL и прав администратора.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/5c7de210bb5a746c7b165d8a9930759bebd54fe5/scripts/Install-AVPClient.ps1')))
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.5/scripts/Install-AVPClient.ps1')))
 ```
 
-Скрипт скачивает выпуск для Windows x64 или ARM64 и Wintun, сверяет SHA-256 и распаковывает комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. После сообщения `AdaptiveVPN is ready` откройте папку клиента. [Код скрипта установки](https://github.com/artemov-dev/adaptivevpn/blob/5c7de210bb5a746c7b165d8a9930759bebd54fe5/scripts/Install-AVPClient.ps1)
+Скрипт скачивает выпуск v0.1.5 для Windows x64 или ARM64 и Wintun, сверяет SHA-256 и распаковывает комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. После сообщения `AdaptiveVPN is ready` откройте папку клиента. [Код скрипта установки](https://github.com/artemov-dev/adaptivevpn/blob/v0.1.5/scripts/Install-AVPClient.ps1)
 
 ```powershell
 explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
 ```
 
-Если в папке уже есть файлы другой версии, переместите эту папку в другое место и повторите установку. Для ручной установки распакуйте [Windows-архив выпуска](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) и скопируйте `wintun.dll` из `wintun\bin\amd64` для Windows x64 или `wintun\bin\arm64` для Windows ARM64 рядом с `avp-client.exe`. [Официальный архив Wintun](https://www.wintun.net/)
+Для ручной установки распакуйте Windows-архив и скопируйте `wintun.dll` из `wintun\bin\amd64` для Windows x64 или `wintun\bin\arm64` для Windows ARM64 рядом с `avp-client.exe`. [Выпуск v0.1.5](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.5) · [Официальный архив Wintun](https://www.wintun.net/)
+
+### Обновление клиента в Windows
+
+Если VPN запущен, завершите клиент через `Ctrl+C`. Сохраните папку предыдущей версии из обычного PowerShell:
+
+```powershell
+Set-Location "$env:LOCALAPPDATA\AdaptiveVPN"
+$backupName = 'WindowsClient-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff')
+Rename-Item -LiteralPath 'WindowsClient' -NewName $backupName
+```
+
+Затем выполните [команду установки](#установка-в-windows). Используйте существующий `client.json` из `OwnerProfiles` или `Profiles`. Если вы держали профиль внутри `WindowsClient`, укажите его новый путь в переименованной папке. Для `invite enable` установите `avp-admin.exe` v0.1.5. VPS с сервером v0.1.4 уже поддерживает эту операцию. [Включение регистрации](DEPLOYMENT.md#включение-регистрации-через-avp-admin)
 
 ### Подключение в Windows
 
