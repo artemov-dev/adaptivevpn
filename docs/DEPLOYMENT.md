@@ -41,12 +41,11 @@
 Выполните [команду установки клиента в Windows](CLIENTS.md#установка-в-windows). Откройте обычный PowerShell под своей учётной записью. Замените `admin@vpn.example.org` своим SSH-адресом или алиасом.
 
 ```powershell
-Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
 $target = 'admin@vpn.example.org'
 $profileDir = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps"
-.\avp-admin.exe setup -output $profileDir $target
+avp-admin setup -output $profileDir $target
 if ($LASTEXITCODE -eq 0) {
-    .\avp-admin.exe policy refresh-ru $target
+    avp-admin policy refresh-ru $target
 }
 ```
 
@@ -57,7 +56,7 @@ if ($LASTEXITCODE -eq 0) {
 Выполните [команду установки клиента в Windows](CLIENTS.md#установка-в-windows), затем запустите мастер из PowerShell под той же учётной записью:
 
 ```powershell
-& "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient\avp-setup.exe"
+avp-setup
 ```
 
 При ручной установке запустите `avp-setup.exe` из выбранной папки клиента. Рядом с ним должен находиться `avp-admin.exe` из того же архива. Для сборки из исходников задайте образ сервера при сборке `avp-admin.exe`. [Команды сборки](ARCHITECTURE.md#windows)
@@ -124,7 +123,7 @@ explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles"
 В `avp-admin` v0.1.5 включите регистрацию с компьютера владельца через OpenSSH. На VPS нужен работающий сервер v0.1.4 или новее, стандартное подключение каталога `data/server` в Compose и Python 3. При необходимости установите пакет `python3-minimal` на VPS. В PowerShell используйте `$target` и `$sshPort` из [параметров VPS](../README.md#параметры-vps).
 
 ```powershell
-.\avp-admin.exe invite enable -ssh-port $sshPort $target
+avp-admin invite enable -ssh-port $sshPort $target
 ```
 
 По умолчанию команда использует `10.73.1.0/29` и DNS `9.9.9.9`. При необходимости передайте `-pool` и `-dns` перед SSH-адресом. Команда проверяет пересечения с маршрутами и адресами устройств, сохраняет `config.json` и `compose.yaml` в закрытом каталоге `/var/lib/adaptivevpn/enrollment-backup-*` и перезапускает контейнер. На время перезапуска активные сеансы прерываются. При ошибке запуска команда восстанавливает прежние файлы и перезапускает сервер с прежними настройками. Повторный запуск с уже включённой регистрацией сохраняет действующий пул и ключи.
