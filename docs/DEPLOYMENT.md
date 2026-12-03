@@ -36,6 +36,22 @@
 
 Профиль сохраняется на управляющем компьютере. Закрытый ключ устройства создаётся локально, по SSH передаётся запрос на сертификат. [Как подключить устройство](CLIENTS.md)
 
+### Установка через PowerShell
+
+Выполните [команду установки клиента в Windows](CLIENTS.md#установка-в-windows). Откройте обычный PowerShell под своей учётной записью. Замените `admin@vpn.example.org` своим SSH-адресом или алиасом.
+
+```powershell
+Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
+$target = 'admin@vpn.example.org'
+$profileDir = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps"
+.\avp-admin.exe setup -output $profileDir $target
+if ($LASTEXITCODE -eq 0) {
+    .\avp-admin.exe policy refresh-ru $target
+}
+```
+
+При первом SSH-подключении сверьте отпечаток ключа хоста с данными провайдера. После `Setup complete` установщик выводит путь к `client.json`. Храните весь каталог профиля вместе с ключом устройства и используйте тот же каталог при повторе установки на этот VPS. Для другого VPS укажите отдельный каталог через `-output`. [Подключение клиента](CLIENTS.md#подключение-в-windows)
+
 ### Мастер установки в Windows
 
 Выполните [команду установки клиента в Windows](CLIENTS.md#установка-в-windows), затем запустите мастер из PowerShell под той же учётной записью:

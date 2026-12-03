@@ -2,7 +2,7 @@
 
 AdaptiveVPN — VPN для собственного VPS. Клиенты подключаются по CONNECT-IP поверх HTTP/3. На Windows и Android правила сервера позволяют направлять выбранные IPv4-подсети напрямую. На Android из VPN также можно исключать отдельные приложения.
 
-**Текущий выпуск — v0.1.4.** Образ сервера доступен в GHCR. Архивы для Linux и Windows на AMD64 и ARM64, включая мастер настройки VPS для Windows, и тестовый APK для Android 13 и новее доступны в GitHub Releases. [Скачать v0.1.4](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) · [Что изменилось](CHANGELOG.md)
+**Текущий выпуск — v0.1.4.** Образ сервера доступен в GHCR. Архивы для Linux и Windows на AMD64 и ARM64 и тестовый APK для Android 13 и новее доступны в GitHub Releases. [Скачать v0.1.4](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) · [Что изменилось](CHANGELOG.md)
 
 ## Быстрый старт в Windows
 
@@ -14,37 +14,29 @@ AdaptiveVPN — VPN для собственного VPS. Клиенты подк
 
    Дождитесь сообщения `AdaptiveVPN is ready`. [Ручная установка и подробности](docs/CLIENTS.md#установка-в-windows)
 
-2. Если VPS ещё не настроен, запустите мастер из PowerShell. Он использует клиент OpenSSH в Windows.
-
-   ```powershell
-   & "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient\avp-setup.exe"
-   ```
-
-   Укажите SSH-адрес `пользователь@сервер` или алиас и нажмите «Установить». После успешной проверки нажмите «Открыть папку профиля» и скопируйте полный путь к `client.json`. Если мастер уже закрыт, каталог профилей можно открыть из PowerShell.
-
-   ```powershell
-   explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles"
-   ```
-
-   Перед первым подключением загрузите список подсетей RU из PowerShell в папке клиента. Замените `admin@vpn.example.org` своим SSH-адресом или алиасом.
+2. Если VPS ещё не настроен, выполните команды в обычном PowerShell. Замените `admin@vpn.example.org` своим SSH-адресом или алиасом. Понадобится клиент OpenSSH в Windows. После успешной настройки команда загрузит список подсетей RU на VPS.
 
    ```powershell
    Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
-   .\avp-admin.exe policy refresh-ru admin@vpn.example.org
+   $target = 'admin@vpn.example.org'
+   $profileDir = "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps"
+   .\avp-admin.exe setup -output $profileDir $target
+   if ($LASTEXITCODE -eq 0) {
+       .\avp-admin.exe policy refresh-ru $target
+   }
    ```
 
-   Если сервер уже настроен, используйте готовый профиль или [одноразовое приглашение](docs/CLIENTS.md#подключение-в-windows).
+   Если сервер уже настроен, переходите к подключению с готовым профилем или [одноразовым приглашением](docs/CLIENTS.md#подключение-в-windows).
 
-3. Откройте PowerShell от имени администратора, перейдите в папку с `avp-client.exe` и укажите полный путь к своему `client.json`.
+3. Откройте PowerShell от имени администратора под той же учётной записью и запустите клиент. Команда использует профиль из шага 2. Для готового профиля подставьте его путь к `client.json`.
 
    ```powershell
-   Set-Location "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
-   .\avp-client.exe -config "C:\путь\к\профилю\client.json"
+   & "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient\avp-client.exe" -config "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\client.json"
    ```
 
    При успешном подключении появится `AdaptiveVPN tunnel active`. Для отключения нажмите `Ctrl+C`.
 
-[Требования к VPS и настройка мастера Windows](docs/DEPLOYMENT.md#мастер-установки-в-windows) · [Подключение по приглашению](docs/CLIENTS.md#подключение-в-windows)
+[Требования к VPS и настройка через PowerShell](docs/DEPLOYMENT.md#установка-через-powershell) · [Подключение по приглашению](docs/CLIENTS.md#подключение-в-windows)
 
 ## Быстрый старт в Linux и WSL
 
