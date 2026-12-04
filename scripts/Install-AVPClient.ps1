@@ -184,7 +184,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
         }
 
         $api = 'https://api.github.com/repos/artemov-dev/adaptivevpn'
-        $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.7" -UseBasicParsing
+        $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.8" -UseBasicParsing
         $package = "avp-windows-$architecture.zip"
         $asset = $release.assets | Where-Object { $_.name -eq $package }
         if (-not $asset -or $asset.digest -notmatch '^sha256:[0-9a-f]{64}$') {

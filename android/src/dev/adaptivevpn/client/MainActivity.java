@@ -12,10 +12,20 @@ import android.net.VpnService;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.regex.Pattern;
 
 public final class MainActivity extends Activity {
     private static final int PROFILE = 1;
@@ -23,17 +33,26 @@ public final class MainActivity extends Activity {
     private static final int SCAN = 3;
     private static final int CAMERA_PERMISSION = 4;
     private static final int QR_IMAGE = 5;
+    private static final String ADD_CONNECTION = "addConnection";
     private static final String INVITATION_PREFIX = "adaptivevpn://invite#";
+    private static final Pattern INVITATION_PAYLOAD = Pattern.compile("[A-Za-z0-9_-]+");
     private static final int MAX_INVITATION = 24 * 1024;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private LinearLayout home;
+    private ScrollView addScreen;
+    private Button addButton;
+    private Button pasteButton;
+    private Button continueButton;
     private Button importButton;
-    private Button invitationButton;
     private Button scanButton;
     private Button connectButton;
+    private EditText invitationInput;
     private TextView status;
-    private AlertDialog invitationDialog;
+    private TextView addStatus;
     private static String importMessage;
     private static boolean importing;
+    private static boolean profileAdded;
+    private static String decodedInvitation;
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             updateControls();
@@ -42,42 +61,39 @@ public final class MainActivity extends Activity {
     };
 
     private void updateControls() {
+        if (profileAdded && isAddingConnection()) {
+            setAddingConnection(false);
+        }
+        if (decodedInvitation != null && isAddingConnection()) {
+            fillInvitation(decodedInvitation);
+            decodedInvitation = null;
+        }
         boolean busy = VpnClientService.isBusy();
-        boolean hasProfile = !busy && !importing && ProfileStore.active(this) != null;
-        importButton.setEnabled(!busy && !importing);
-        invitationButton.setEnabled(!busy && !importing);
-        scanButton.setEnabled(!busy && !importing);
+        boolean canImport = !busy && !importing;
+        boolean hasProfile = canImport && ProfileStore.active(this) != null;
+        addButton.setEnabled(canImport);
+        pasteButton.setEnabled(canImport);
+        continueButton.setEnabled(canImport);
+        importButton.setEnabled(canImport);
+        scanButton.setEnabled(canImport);
+        invitationInput.setEnabled(canImport);
         connectButton.setEnabled(!importing && (busy || hasProfile));
         connectButton.setText(busy ? "Отключить" : "Подключить");
-        String message = importMessage;
-        if (message == null) {
-            message = hasProfile || busy ? VpnClientService.status() : "Добавьте приглашение или профиль для подключения";
+        status.setText(importMessage != null ? importMessage : hasProfile || busy
+                ? VpnClientService.status() : "Добавьте подключение по приглашению или файлу профиля");
+        String addMessage = importMessage == null ? "" : importMessage;
+        if (!TextUtils.equals(addStatus.getText(), addMessage)) {
+            addStatus.setText(addMessage);
         }
-        status.setText(message);
+        addStatus.setVisibility(importMessage == null ? View.GONE : View.VISIBLE);
     }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        int padding = Math.round(24 * getResources().getDisplayMetrics().density);
-        content.setPadding(padding, padding, padding, padding);
+        home = newScreen();
         status = new TextView(this);
         status.setTextSize(18);
-        invitationButton = new Button(this);
-        invitationButton.setText("Вставить ссылку");
-        invitationButton.setOnClickListener(v -> pasteInvitation());
-        scanButton = new Button(this);
-        scanButton.setText("Открыть QR-код");
-        scanButton.setOnClickListener(v -> chooseQrSource());
-        importButton = new Button(this);
-        importButton.setText("Импортировать профиль");
-        importButton.setOnClickListener(v -> {
-            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            picker.addCategory(Intent.CATEGORY_OPENABLE);
-            picker.setType("application/zip");
-            startActivityForResult(picker, PROFILE);
-        });
+        addButton = action("＋ Добавить подключение", this::openAddConnection);
         connectButton = new Button(this);
         connectButton.setOnClickListener(v -> {
             importMessage = null;
@@ -92,16 +108,122 @@ public final class MainActivity extends Activity {
                 startActivityForResult(permission, VPN_PERMISSION);
             }
         });
-        content.addView(status);
-        content.addView(invitationButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        content.addView(scanButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        content.addView(importButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        content.addView(connectButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        setContentView(content);
+        home.addView(status);
+        home.addView(addButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        home.addView(connectButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+
+        addScreen = buildAddScreen();
+        addScreen.setVisibility(View.GONE);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(home);
+        root.addView(addScreen);
+        setContentView(root);
+        setAddingConnection(state != null && state.getBoolean(ADD_CONNECTION));
         updateControls();
         if (state == null) {
             openInvitation(getIntent());
         }
+    }
+
+    private ScrollView buildAddScreen() {
+        LinearLayout content = newScreen();
+        Button back = action("Назад", this::closeAddConnection);
+        content.addView(back, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        TextView title = new TextView(this);
+        title.setText("Добавить подключение");
+        title.setTextSize(22);
+        title.setAccessibilityHeading(true);
+        content.addView(title);
+
+        invitationInput = new EditText(this);
+        invitationInput.setSingleLine(true);
+        invitationInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        invitationInput.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        invitationInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        invitationInput.setSaveEnabled(false);
+        invitationInput.setHint("Ссылка-приглашение");
+        pasteButton = action("Вставить", this::pasteInvitation);
+        LinearLayout entry = new LinearLayout(this);
+        entry.setGravity(Gravity.CENTER_VERTICAL);
+        entry.addView(invitationInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        entry.addView(pasteButton, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        content.addView(entry, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+
+        addStatus = new TextView(this);
+        addStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(addStatus);
+        continueButton = action("Продолжить", this::submitInvitation);
+        scanButton = action("Открыть QR-код", this::chooseQrSource);
+        importButton = action("Импортировать профиль", this::chooseProfile);
+        content.addView(continueButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        content.addView(scanButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        content.addView(importButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        content.setFocusableInTouchMode(true);
+        content.requestFocus();
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(content);
+        return scroll;
+    }
+
+    private LinearLayout newScreen() {
+        LinearLayout screen = new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        int padding = Math.round(24 * getResources().getDisplayMetrics().density);
+        screen.setPadding(padding, padding, padding, padding);
+        return screen;
+    }
+
+    private Button action(String label, Runnable callback) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setOnClickListener(v -> callback.run());
+        return button;
+    }
+
+    private boolean isAddingConnection() {
+        return addScreen.getVisibility() == View.VISIBLE;
+    }
+
+    private void setAddingConnection(boolean adding) {
+        boolean wasAdding = isAddingConnection();
+        addScreen.setVisibility(adding ? View.VISIBLE : View.GONE);
+        home.setVisibility(adding ? View.GONE : View.VISIBLE);
+        if (wasAdding && !adding) {
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(invitationInput.getWindowToken(), 0);
+            invitationInput.setText("");
+        }
+    }
+
+    private void openAddConnection() {
+        profileAdded = false;
+        importMessage = null;
+        setAddingConnection(true);
+        updateControls();
+    }
+
+    private void closeAddConnection() {
+        if (!importing) {
+            importMessage = null;
+            decodedInvitation = null;
+            setAddingConnection(false);
+            updateControls();
+        }
+    }
+
+    @Override public void onBackPressed() {
+        if (isAddingConnection()) {
+            closeAddConnection();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean(ADD_CONNECTION, isAddingConnection());
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -135,22 +257,7 @@ public final class MainActivity extends Activity {
             readQrImage(result.getData());
         }
         if (requestCode == PROFILE && resultCode == RESULT_OK && result != null && result.getData() != null) {
-            importing = true;
-            importMessage = "Импорт профиля…";
-            new Thread(() -> {
-                String message;
-                try {
-                    ProfileStore.importProfile(getApplicationContext(), result.getData());
-                    message = "Профиль готов к подключению";
-                } catch (Exception failure) {
-                    message = "Ошибка импорта профиля. Проверьте содержимое ZIP.";
-                }
-                String completion = message;
-                runOnUiThread(() -> {
-                    importing = false;
-                    importMessage = completion;
-                });
-            }, "avp-profile-import").start();
+            importProfile(result.getData());
         }
     }
 
@@ -161,6 +268,7 @@ public final class MainActivity extends Activity {
                 scan();
             } else {
                 importMessage = "Вставьте приглашение или разрешите доступ к камере для сканирования";
+                updateControls();
             }
         }
     }
@@ -191,22 +299,46 @@ public final class MainActivity extends Activity {
         startActivityForResult(picker, QR_IMAGE);
     }
 
+    private void chooseProfile() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip");
+        startActivityForResult(picker, PROFILE);
+    }
+
+    private void importProfile(Uri uri) {
+        if (importing || VpnClientService.isBusy()) {
+            return;
+        }
+        importing = true;
+        importMessage = "Импорт профиля…";
+        updateControls();
+        new Thread(() -> {
+            try {
+                ProfileStore.importProfile(getApplicationContext(), uri);
+                completeImport("Профиль готов к подключению", true);
+            } catch (Exception failure) {
+                completeImport("Ошибка импорта профиля. Проверьте содержимое ZIP.", false);
+            }
+        }, "avp-profile-import").start();
+    }
+
     private void readQrImage(Uri uri) {
         if (importing || VpnClientService.isBusy()) {
             return;
         }
         importing = true;
         importMessage = "Чтение QR-кода…";
+        updateControls();
         new Thread(() -> {
             String decoded = QrScanActivity.readImage(getContentResolver(), uri);
-            runOnUiThread(() -> {
+            handler.post(() -> {
                 importing = false;
-                if (decoded == null) {
+                String link = decoded == null ? "" : decoded.trim();
+                if (!isInvitationLink(link)) {
                     importMessage = "На изображении не найден QR-код приглашения AdaptiveVPN";
-                } else {
-                    importMessage = null;
-                    showInvitation(decoded);
+                    return;
                 }
+                importMessage = null;
+                decodedInvitation = link;
             });
         }, "avp-qr-image").start();
     }
@@ -218,12 +350,37 @@ public final class MainActivity extends Activity {
     }
 
     private void pasteInvitation() {
+        String link = readClipboardText();
+        if (!isInvitationLink(link)) {
+            showAddStatus(link.isEmpty() ? "Буфер обмена пуст. Скопируйте ссылку-приглашение"
+                    : "Скопируйте полную ссылку-приглашение AdaptiveVPN");
+            return;
+        }
+        fillInvitation(link);
+        showAddStatus(null);
+    }
+
+    private void fillInvitation(String link) {
+        invitationInput.setText(link);
+        invitationInput.setSelection(0);
+    }
+
+    private void submitInvitation() {
+        String link = invitationInput.getText().toString().trim();
+        if (!isInvitationLink(link)) {
+            showAddStatus(link.isEmpty() ? "Введите ссылку-приглашение"
+                    : "Проверьте ссылку-приглашение AdaptiveVPN");
+            return;
+        }
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(invitationInput.getWindowToken(), 0);
+        importInvitation(link);
+    }
+
+    private String readClipboardText() {
         ClipboardManager clipboard = getSystemService(ClipboardManager.class);
         ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) {
-            importMessage = "Скопируйте ссылку-приглашение и нажмите «Вставить ссылку»";
-            updateControls();
-            return;
+            return "";
         }
         ClipData.Item item = clip.getItemAt(0);
         CharSequence text = item.getText();
@@ -231,26 +388,30 @@ public final class MainActivity extends Activity {
         if (text == null && uri != null) {
             text = uri.toString();
         }
-        showInvitation(text == null ? null : text.toString());
+        return text == null ? "" : text.toString().trim();
+    }
+
+    private static boolean isInvitationLink(String link) {
+        return link.length() <= MAX_INVITATION && link.startsWith(INVITATION_PREFIX)
+                && INVITATION_PAYLOAD.matcher(link).region(INVITATION_PREFIX.length(), link.length()).matches();
     }
 
     private void showInvitation(String value) {
-        if (importing || VpnClientService.isBusy() || (invitationDialog != null && invitationDialog.isShowing())) {
+        if (importing || VpnClientService.isBusy()) {
             return;
         }
+        openAddConnection();
         String link = value == null ? "" : value.trim();
-        if (link.length() > MAX_INVITATION || !link.startsWith(INVITATION_PREFIX)
-                || link.length() == INVITATION_PREFIX.length()) {
-            importMessage = "Проверьте ссылку-приглашение AdaptiveVPN";
-            updateControls();
+        if (!isInvitationLink(link)) {
+            showAddStatus("Проверьте ссылку-приглашение AdaptiveVPN");
             return;
         }
-        invitationDialog = new AlertDialog.Builder(this).setTitle("Приглашение AdaptiveVPN")
-                .setMessage("Зарегистрировать это устройство по приглашению?")
-                .setNegativeButton("Отмена", null)
-                .setPositiveButton("Зарегистрировать", (dialog, button) -> importInvitation(link))
-                .setOnDismissListener(dialog -> invitationDialog = null)
-                .show();
+        fillInvitation(link);
+    }
+
+    private void showAddStatus(String message) {
+        importMessage = message;
+        updateControls();
     }
 
     private void importInvitation(String link) {
@@ -261,20 +422,21 @@ public final class MainActivity extends Activity {
         importMessage = "Регистрация устройства…";
         updateControls();
         new Thread(() -> {
-            String message;
             try {
                 ProfileStore.importInvitation(getApplicationContext(), link);
-                message = "Устройство зарегистрировано. Нажмите «Подключить»";
+                completeImport("Устройство зарегистрировано. Нажмите «Подключить»", true);
             } catch (java.io.IOException failure) {
-                message = failure.getMessage();
+                completeImport(failure.getMessage(), false);
             }
-            String completion = message;
-            runOnUiThread(() -> {
-                importing = false;
-                importMessage = completion;
-                updateControls();
-            });
         }, "avp-invitation-import").start();
+    }
+
+    private void completeImport(String message, boolean success) {
+        handler.post(() -> {
+            importing = false;
+            importMessage = message;
+            profileAdded = success;
+        });
     }
 
     private void connect() {
