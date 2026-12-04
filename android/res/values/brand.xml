@@ -1,0 +1,14 @@
+<resources>
+    <color name="brand_background">#0B1422</color>
+    <color name="brand_surface">#122033</color>
+    <color name="brand_outline">#354D65</color>
+    <color name="brand_input_outline">#59748D</color>
+    <color name="brand_mint">#76E8C3</color>
+    <color name="brand_on_mint">#09251F</color>
+    <color name="brand_text">#F1F6FA</color>
+    <color name="brand_muted">#ABC0D1</color>
+    <color name="brand_disabled">#8297AA</color>
+    <color name="brand_ripple">#3376E8C3</color>
+
+    <dimen name="screen_padding">24dp</dimen>
+</resources>

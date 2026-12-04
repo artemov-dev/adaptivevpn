@@ -1,0 +1,14 @@
+<resources>
+    <string name="add_connection">＋ Добавить подключение</string>
+    <string name="add_connection_title">Добавить подключение</string>
+    <string name="back">Назад</string>
+    <string name="connect">Подключить</string>
+    <string name="disconnect">Отключить</string>
+    <string name="invite_label">Приглашение</string>
+    <string name="invite_hint">Ссылка</string>
+    <string name="paste">Вставить</string>
+    <string name="continue_setup">Продолжить</string>
+    <string name="open_qr">Открыть QR-код</string>
+    <string name="import_profile">Импортировать профиль</string>
+    <string name="add_connection_hint">Добавьте подключение по приглашению или файлу профиля</string>
+</resources>
