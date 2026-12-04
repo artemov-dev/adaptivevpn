@@ -2,7 +2,7 @@
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
     <path
-        android:fillColor="#76E8C3"
+        android:fillColor="@color/brand_mint"
         android:fillType="evenOdd"
         android:pathData="
             M54,24 C61,29 70,31 78,33 L78,50

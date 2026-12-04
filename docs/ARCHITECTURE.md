@@ -58,7 +58,7 @@ go build -o ./bin/ ./cmd/avp-admin ./cmd/avp-client ./cmd/avp-server
 mkdir -p bin
 (
   export GOOS=windows GOARCH=amd64
-  go build -ldflags="-X main.releaseImage=ghcr.io/artemov-dev/avp-server:0.1.8" -o ./bin/avp-admin.exe ./cmd/avp-admin
+  go build -ldflags="-X main.releaseImage=ghcr.io/artemov-dev/avp-server:0.1.9" -o ./bin/avp-admin.exe ./cmd/avp-admin
   go build -o ./bin/avp-client.exe ./cmd/avp-client
   go build -ldflags="-H=windowsgui" -o ./bin/avp-setup.exe ./cmd/avp-setup
 )
@@ -77,6 +77,8 @@ ANDROID_HOME=/path/to/sdk bash android/build.sh ./bin/AdaptiveVPN.apk
 По умолчанию сборка подписывается временным тестовым ключом. Для установки новой версии поверх предыдущей используйте одно хранилище подписи через `AVP_ANDROID_KEYSTORE`. Для сборки без запроса пароля задайте путь к закрытому файлу пароля в `AVP_ANDROID_KEYSTORE_PASSWORD_FILE`. Сборка проверяет SHA‑256 библиотеки ZXing. Для сборки с уже скачанным JAR той же версии задайте `AVP_ZXING_JAR`.
 
 Значок AdaptiveVPN находится в ресурсах APK. Он отображается и при установке APK напрямую из GitHub Releases. Для проверки установите сборку поверх предыдущей версии с той же подписью и откройте список приложений. На лаунчере с поддержкой тематических значков можно также проверить монохромный вариант.
+
+Тема и разметка Android находятся в `android/res`. Главный экран использует векторный щит из значка приложения, а цвета кнопок зависят от состояния профиля. При проверке оформления откройте главный экран без профиля, затем добавьте профиль и убедитесь, что кнопка «Подключить» выделена и доступна. При увеличенном системном шрифте проверьте читаемость статуса и возможность прокрутить оба экрана до последних кнопок.
 
 #### Проверка ввода приглашения
 

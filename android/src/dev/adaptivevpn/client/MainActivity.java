@@ -12,18 +12,11 @@ import android.net.VpnService;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
 import android.text.TextUtils;
-import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.regex.Pattern;
 
@@ -38,8 +31,8 @@ public final class MainActivity extends Activity {
     private static final Pattern INVITATION_PAYLOAD = Pattern.compile("[A-Za-z0-9_-]+");
     private static final int MAX_INVITATION = 24 * 1024;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private LinearLayout home;
-    private ScrollView addScreen;
+    private View home;
+    private View addScreen;
     private Button addButton;
     private Button pasteButton;
     private Button continueButton;
@@ -48,6 +41,7 @@ public final class MainActivity extends Activity {
     private Button connectButton;
     private EditText invitationInput;
     private TextView status;
+    private TextView homeNotice;
     private TextView addStatus;
     private static String importMessage;
     private static boolean importing;
@@ -72,29 +66,59 @@ public final class MainActivity extends Activity {
         boolean canImport = !busy && !importing;
         boolean hasProfile = canImport && ProfileStore.active(this) != null;
         addButton.setEnabled(canImport);
+        addButton.setActivated(canImport && !hasProfile);
         pasteButton.setEnabled(canImport);
         continueButton.setEnabled(canImport);
         importButton.setEnabled(canImport);
         scanButton.setEnabled(canImport);
         invitationInput.setEnabled(canImport);
         connectButton.setEnabled(!importing && (busy || hasProfile));
-        connectButton.setText(busy ? "Отключить" : "Подключить");
-        status.setText(importMessage != null ? importMessage : hasProfile || busy
-                ? VpnClientService.status() : "Добавьте подключение по приглашению или файлу профиля");
-        String addMessage = importMessage == null ? "" : importMessage;
-        if (!TextUtils.equals(addStatus.getText(), addMessage)) {
-            addStatus.setText(addMessage);
+        connectButton.setActivated(hasProfile);
+        updateText(connectButton, getText(busy ? R.string.disconnect : R.string.connect));
+        updateText(status, VpnClientService.status());
+
+        CharSequence notice = importMessage;
+        if (notice == null && canImport && !hasProfile) {
+            notice = getText(R.string.add_connection_hint);
         }
-        addStatus.setVisibility(importMessage == null ? View.GONE : View.VISIBLE);
+        updateNotice(homeNotice, notice);
+        updateNotice(addStatus, importMessage);
+    }
+
+    private static void updateText(TextView view, CharSequence text) {
+        if (!TextUtils.equals(view.getText(), text)) {
+            view.setText(text);
+        }
+    }
+
+    private static void updateNotice(TextView view, CharSequence text) {
+        updateText(view, text == null ? "" : text);
+        view.setVisibility(TextUtils.isEmpty(text) ? View.GONE : View.VISIBLE);
     }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        home = newScreen();
-        status = new TextView(this);
-        status.setTextSize(18);
-        addButton = action("＋ Добавить подключение", this::openAddConnection);
-        connectButton = new Button(this);
+        setContentView(R.layout.activity_main);
+        home = findViewById(R.id.home);
+        addScreen = findViewById(R.id.add_screen);
+        status = findViewById(R.id.connection_status);
+        homeNotice = findViewById(R.id.home_notice);
+        addStatus = findViewById(R.id.add_status);
+        invitationInput = findViewById(R.id.invitation_input);
+        addButton = findViewById(R.id.add_connection);
+        pasteButton = findViewById(R.id.paste);
+        continueButton = findViewById(R.id.continue_setup);
+        scanButton = findViewById(R.id.open_qr);
+        importButton = findViewById(R.id.import_profile);
+        connectButton = findViewById(R.id.connect);
+
+        findViewById(R.id.back).setOnClickListener(v -> closeAddConnection());
+        addButton.setOnClickListener(v -> openAddConnection());
+        pasteButton.setOnClickListener(v -> pasteInvitation());
+        continueButton.setOnClickListener(v -> submitInvitation());
+        continueButton.setActivated(true);
+        scanButton.setOnClickListener(v -> chooseQrSource());
+        importButton.setOnClickListener(v -> chooseProfile());
         connectButton.setOnClickListener(v -> {
             importMessage = null;
             if (VpnClientService.isBusy()) {
@@ -108,79 +132,11 @@ public final class MainActivity extends Activity {
                 startActivityForResult(permission, VPN_PERMISSION);
             }
         });
-        home.addView(status);
-        home.addView(addButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        home.addView(connectButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-
-        addScreen = buildAddScreen();
-        addScreen.setVisibility(View.GONE);
-        FrameLayout root = new FrameLayout(this);
-        root.addView(home);
-        root.addView(addScreen);
-        setContentView(root);
         setAddingConnection(state != null && state.getBoolean(ADD_CONNECTION));
         updateControls();
         if (state == null) {
             openInvitation(getIntent());
         }
-    }
-
-    private ScrollView buildAddScreen() {
-        LinearLayout content = newScreen();
-        Button back = action("Назад", this::closeAddConnection);
-        content.addView(back, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        TextView title = new TextView(this);
-        title.setText("Добавить подключение");
-        title.setTextSize(22);
-        title.setAccessibilityHeading(true);
-        content.addView(title);
-
-        invitationInput = new EditText(this);
-        invitationInput.setSingleLine(true);
-        invitationInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        invitationInput.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        invitationInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        invitationInput.setSaveEnabled(false);
-        invitationInput.setHint("Ссылка-приглашение");
-        pasteButton = action("Вставить", this::pasteInvitation);
-        LinearLayout entry = new LinearLayout(this);
-        entry.setGravity(Gravity.CENTER_VERTICAL);
-        entry.addView(invitationInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        entry.addView(pasteButton, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        content.addView(entry, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-
-        addStatus = new TextView(this);
-        addStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        content.addView(addStatus);
-        continueButton = action("Продолжить", this::submitInvitation);
-        scanButton = action("Открыть QR-код", this::chooseQrSource);
-        importButton = action("Импортировать профиль", this::chooseProfile);
-        content.addView(continueButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        content.addView(scanButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        content.addView(importButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        content.setFocusableInTouchMode(true);
-        content.requestFocus();
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.addView(content);
-        return scroll;
-    }
-
-    private LinearLayout newScreen() {
-        LinearLayout screen = new LinearLayout(this);
-        screen.setOrientation(LinearLayout.VERTICAL);
-        int padding = Math.round(24 * getResources().getDisplayMetrics().density);
-        screen.setPadding(padding, padding, padding, padding);
-        return screen;
-    }
-
-    private Button action(String label, Runnable callback) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setOnClickListener(v -> callback.run());
-        return button;
     }
 
     private boolean isAddingConnection() {

@@ -24,9 +24,13 @@ if [[ -z ${AVP_ZXING_JAR:-} ]]; then
 fi
 printf '%s  %s\n' "$zxing_sha256" "$zxing" | sha256sum --check --status
 
-mkdir -p "$work/classes" "$work/dex" "$work/lib/"{x86_64,arm64-v8a} "$(dirname -- "$apk")"
+mkdir -p "$work/classes" "$work/generated" "$work/dex" "$work/lib/"{x86_64,arm64-v8a} "$(dirname -- "$apk")"
 apk=$(realpath -m -- "$apk")
-find "$source_dir/src" -name '*.java' -print0 | xargs -0 javac --release 8 -cp "$android_jar:$zxing" -d "$work/classes"
+"$tools/aapt2" compile --dir "$source_dir/res" -o "$work/resources.zip"
+"$tools/aapt2" link -I "$android_jar" --manifest "$source_dir/AndroidManifest.xml" \
+    -A "$source_dir/assets" --java "$work/generated" -o "$work/app.apk" "$work/resources.zip"
+find "$source_dir/src" "$work/generated" -name '*.java' -print0 \
+    | xargs -0 javac --release 8 -cp "$android_jar:$zxing" -d "$work/classes"
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --min-api 33 --lib "$android_jar" --output "$work/dex" "$work/classes.jar" "$zxing"
 (
@@ -36,9 +40,6 @@ jar cf "$work/classes.jar" -C "$work/classes" .
     CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$compiler/aarch64-linux-android33-clang" \
         go build -trimpath -buildmode=c-shared -o "$work/lib/arm64-v8a/libavp.so" ./cmd/avp-android
 )
-"$tools/aapt2" compile --dir "$source_dir/res" -o "$work/resources.zip"
-"$tools/aapt2" link -I "$android_jar" --manifest "$source_dir/AndroidManifest.xml" \
-    -A "$source_dir/assets" -o "$work/app.apk" "$work/resources.zip"
 (
     cd -- "$work"
     zip -q -j app.apk dex/classes.dex

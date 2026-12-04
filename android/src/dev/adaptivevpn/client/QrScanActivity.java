@@ -44,7 +44,11 @@ public final class QrScanActivity extends Activity implements SurfaceHolder.Call
         super.onCreate(state);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
+        content.setBackgroundColor(getColor(R.color.brand_background));
         status = new TextView(this);
+        status.setTextAppearance(R.style.AdaptiveBody);
+        int padding = Math.round(16 * getResources().getDisplayMetrics().density);
+        status.setPadding(padding, padding, padding, padding);
         status.setText("Наведите камеру на QR-код приглашения AdaptiveVPN");
         content.addView(status);
         preview = new SurfaceView(this);
