@@ -2,7 +2,8 @@
 param(
     [ValidateSet('Install', 'Reinstall', 'Uninstall')]
     [string] $Action = 'Install',
-    [switch] $Service
+    [switch] $Service,
+    [string] $PackageDirectory
 )
 
 & {
@@ -11,8 +12,12 @@ param(
         throw 'Run this script in PowerShell on Windows.'
     }
 
-    $destination = "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
-    $files = @('avp-admin.exe', 'avp-client.exe', 'avp-setup.exe', 'wintun.dll', 'Wintun-LICENSE.txt')
+    $userDestination = "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
+    $serviceDestination = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'AdaptiveVPN'
+    $destination = $userDestination
+    $baseFiles = @('avp-admin.exe', 'avp-client.exe', 'avp-setup.exe', 'wintun.dll', 'Wintun-LICENSE.txt')
+    $desktopFiles = @('AdaptiveVPN.exe', 'AdaptiveVPN.ico')
+    $files = $baseFiles + $desktopFiles
 
     function Assert-ProtectedAvpPath {
         param([string] $Path, [System.Security.AccessControl.FileSystemSecurity] $Security)
@@ -75,7 +80,7 @@ param(
         if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
             throw 'Open PowerShell as administrator to install or remove the AdaptiveVPN service.'
         }
-        $destination = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'AdaptiveVPN'
+        $destination = $serviceDestination
         $serviceCommand = '"{0}\avp-client.exe" -service {1}' -f $destination, $identity.User.Value
         $serviceKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\AdaptiveVPN'
         $directorySecurity = [Security.AccessControl.DirectorySecurity]::new()
@@ -183,27 +188,124 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
             default { throw 'AdaptiveVPN requires Windows x64 or ARM64.' }
         }
 
-        $api = 'https://api.github.com/repos/artemov-dev/adaptivevpn'
-        $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.10" -UseBasicParsing
         $package = "avp-windows-$architecture.zip"
-        $asset = $release.assets | Where-Object { $_.name -eq $package }
-        if (-not $asset -or $asset.digest -notmatch '^sha256:[0-9a-f]{64}$') {
-            throw "GitHub did not provide $package with its SHA-256 digest."
+        $avpZip = Join-Path $Work $package
+        if ($PackageDirectory) {
+            $localDirectory = (Resolve-Path -LiteralPath $PackageDirectory).ProviderPath
+            $checksums = Join-Path $localDirectory 'SHA256SUMS'
+            $pattern = '^(?<hash>[0-9a-f]{64})[ \t]+\*?' + [regex]::Escape($package) + '$'
+            $hashes = @(foreach ($line in Get-Content -LiteralPath $checksums) {
+                if ($line -match $pattern) { $Matches['hash'] }
+            })
+            if ($hashes.Count -ne 1) {
+                throw "Expected one SHA-256 entry for $package in SHA256SUMS."
+            }
+            $avpHash = $hashes[0]
+            [IO.File]::Copy((Join-Path $localDirectory $package), $avpZip)
+        } else {
+            $api = 'https://api.github.com/repos/artemov-dev/adaptivevpn'
+            $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.11" -UseBasicParsing
+            $asset = $release.assets | Where-Object { $_.name -eq $package }
+            if (-not $asset -or $asset.digest -notmatch '^sha256:[0-9a-f]{64}$') {
+                throw "GitHub did not provide $package with its SHA-256 digest."
+            }
+            $avpHash = $asset.digest.Substring('sha256:'.Length)
+            Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $avpZip
         }
 
-        $avpZip = Join-Path $Work $package
-        Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $avpZip
-
-        $avpHash = $asset.digest.Substring('sha256:'.Length)
         if ((Get-FileHash -LiteralPath $avpZip).Hash -ne $avpHash) {
-            throw 'The downloaded archive failed SHA-256 verification.'
+            throw 'The Windows archive failed SHA-256 verification.'
         }
 
         Expand-Archive -LiteralPath $avpZip -DestinationPath $Client
-        foreach ($file in $files) {
+        foreach ($file in $baseFiles) {
             if (-not (Test-Path -LiteralPath (Join-Path $Client $file) -PathType Leaf)) {
-                throw "The downloaded package is missing $file."
+                throw "The Windows package is missing $file."
             }
+        }
+        # Older releases contain only the command-line tools and the setup wizard.
+        $includedDesktopFiles = @($desktopFiles | Where-Object {
+            Test-Path -LiteralPath (Join-Path $Client $_) -PathType Leaf
+        })
+        if ($includedDesktopFiles.Count -eq 1) {
+            throw 'The Windows package must contain both AdaptiveVPN.exe and AdaptiveVPN.ico.'
+        }
+        $baseFiles + $includedDesktopFiles
+    }
+
+    function Remove-AvpStartupEntry {
+        param([string] $Executable)
+
+        $run = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $true)
+        if ($null -eq $run) { return }
+        try {
+            if ($run.GetValue('AdaptiveVPN') -eq ('"{0}" --auto-connect' -f $Executable)) {
+                $run.DeleteValue('AdaptiveVPN', $false)
+            }
+        } finally {
+            $run.Dispose()
+        }
+    }
+
+    function Update-AvpDesktopShortcut {
+        param([string] $Executable, [string] $Work, [bool] $Present)
+
+        $folderOption = if ($Present) { 'Create' } else { 'None' }
+        $desktop = [Environment]::GetFolderPath('DesktopDirectory', $folderOption)
+        if (-not $desktop) {
+            if ($Present) { throw 'Windows did not provide a desktop directory.' }
+            return
+        }
+        $path = Join-Path $desktop 'AdaptiveVPN.lnk'
+        $existing = Test-Path -LiteralPath $path
+        if (-not $existing -and -not $Present) { return }
+
+        $shell = New-Object -ComObject WScript.Shell
+        $icon = (Join-Path $destination 'AdaptiveVPN.ico') + ',0'
+        if ($existing) {
+            $item = Get-Item -LiteralPath $path -Force
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                if ($Present) { throw 'The desktop name AdaptiveVPN.lnk is already in use.' }
+                return
+            }
+            $previous = $shell.CreateShortcut($path)
+            if (-not $Present) {
+                if ($previous.TargetPath -eq $Executable) { [IO.File]::Delete($path) }
+                return
+            }
+            $knownTargets = @((Join-Path $userDestination 'AdaptiveVPN.exe'), (Join-Path $serviceDestination 'AdaptiveVPN.exe'))
+            if ($previous.TargetPath -notin $knownTargets) {
+                throw 'The desktop name AdaptiveVPN.lnk is already used by another shortcut.'
+            }
+            if ($previous.TargetPath -eq $Executable -and $previous.IconLocation -eq $icon -and
+                $previous.WorkingDirectory -eq $destination -and -not $previous.Arguments) { return }
+        }
+
+        # Create the COM output in the installation workspace, not at an existing desktop path.
+        $staged = Join-Path $Work 'AdaptiveVPN.lnk'
+        $shortcut = $shell.CreateShortcut($staged)
+        $shortcut.TargetPath = $Executable
+        $shortcut.WorkingDirectory = $destination
+        $shortcut.IconLocation = $icon
+        $shortcut.Description = 'AdaptiveVPN'
+        $shortcut.Save()
+        $pending = Join-Path $desktop ('.adaptivevpn-' + [guid]::NewGuid() + '.tmp')
+        $backupLink = "$pending.backup"
+        [IO.File]::Copy($staged, $pending)
+        try {
+            if ($existing) {
+                [IO.File]::Replace($pending, $path, $backupLink)
+                [IO.File]::Delete($backupLink)
+            } else {
+                [IO.File]::Move($pending, $path)
+            }
+        } catch {
+            if (-not [IO.File]::Exists($path) -and [IO.File]::Exists($backupLink)) {
+                [IO.File]::Move($backupLink, $path)
+            }
+            throw
+        } finally {
+            [IO.File]::Delete($pending)
         }
     }
 
@@ -215,9 +317,9 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
     $keepBackup = $false
     try {
         if ($Action -ne 'Uninstall') {
-            Get-AvpPackage $work $client
+            $packageFiles = @(Get-AvpPackage $work $client)
             if ($Service) {
-                foreach ($file in $files) {
+                foreach ($file in $packageFiles) {
                     Set-Acl -LiteralPath (Join-Path $client $file) -AclObject $fileSecurity
                 }
             }
@@ -264,7 +366,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
 
             if ($Action -eq 'Install') {
                 foreach ($file in $existingFiles) {
-                    if ((Get-FileHash -LiteralPath (Join-Path $destination $file)).Hash -ne
+                    if ($file -notin $packageFiles -or (Get-FileHash -LiteralPath (Join-Path $destination $file)).Hash -ne
                         (Get-FileHash -LiteralPath (Join-Path $client $file)).Hash) {
                         throw 'A different version is installed. Close AdaptiveVPN and retry with -Action Reinstall.'
                     }
@@ -282,9 +384,9 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
                     Stop-AvpService
                 }
                 if ($Action -ne 'Install' -and $existingFiles) {
-                    foreach ($process in Get-Process -Name avp-admin, avp-client, avp-setup -ErrorAction SilentlyContinue) {
-                        if (-not $process.HasExited -and
-                            (-not $process.Path -or [IO.Path]::GetDirectoryName($process.Path) -eq $destination)) {
+                    foreach ($process in Get-Process -Name avp-admin, avp-client, avp-setup, AdaptiveVPN -ErrorAction SilentlyContinue) {
+                        if (-not $process.HasExited -and $process.Path -and
+                            [IO.Path]::GetDirectoryName($process.Path) -eq $destination) {
                             throw 'Close the AdaptiveVPN client and setup window before continuing.'
                         }
                     }
@@ -296,7 +398,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
                     }
                 }
                 if ($Action -ne 'Uninstall') {
-                    foreach ($file in $files) {
+                    foreach ($file in $packageFiles) {
                         if ($Action -eq 'Install' -and $file -in $existingFiles) {
                             continue
                         }
@@ -338,6 +440,17 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
                     throw "AdaptiveVPN could not restore all files. The backup is at $backup. $($_.Exception.Message)"
                 }
                 throw $operationError
+            }
+
+            $gui = Join-Path $destination 'AdaptiveVPN.exe'
+            $guiInstalled = $Action -ne 'Uninstall' -and 'AdaptiveVPN.exe' -in $packageFiles
+            if (-not $guiInstalled) {
+                try { Remove-AvpStartupEntry $gui } catch { Write-Warning $_.Exception.Message }
+            }
+            try {
+                Update-AvpDesktopShortcut $gui $work $guiInstalled
+            } catch {
+                Write-Warning "Could not update the AdaptiveVPN desktop shortcut. $($_.Exception.Message)"
             }
 
             if ($Action -eq 'Uninstall') {

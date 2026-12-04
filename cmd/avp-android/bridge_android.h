@@ -11,8 +11,8 @@ struct avp_callbacks {
     jmethodID policy_updated;
 };
 
-int avp_protect(struct avp_callbacks *callbacks, int fd);
-int avp_establish(struct avp_callbacks *callbacks, const char *settings);
+int avp_protect(struct avp_callbacks *callbacks, int fd, jlong network);
+int avp_establish(struct avp_callbacks *callbacks, const char *settings, jlong network);
 int avp_connected(struct avp_callbacks *callbacks, jlong revision, int cached);
 jlong avp_network(struct avp_callbacks *callbacks);
 void avp_reconnecting(struct avp_callbacks *callbacks);

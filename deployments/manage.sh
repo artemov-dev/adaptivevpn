@@ -205,6 +205,18 @@ EOF
     systemctl enable --now adaptivevpn-policy-refresh.timer 9>&-
 }
 
+policy_refresh_status() {
+    if [ ! -d /run/systemd/system ]; then
+        printf 'unavailable\n'
+    elif [ ! -f /etc/systemd/system/adaptivevpn-policy-refresh.timer ]; then
+        printf 'disabled\n'
+    elif systemctl is-active --quiet adaptivevpn-policy-refresh.timer 9>&-; then
+        printf 'enabled\n'
+    else
+        printf 'disabled\n'
+    fi
+}
+
 uninstall() {
     services=$(compose --project-name adaptivevpn config --services)
     [ "$services" = avp-server ] || die 'Expected a Compose project with only the avp-server service'
@@ -272,6 +284,7 @@ case "$1" in
         shift
         case "$1" in
             show|list-apps|refresh-ru|add-app|remove-app) policy_command "$@" ;;
+            refresh-status) policy_refresh_status ;;
             enable-refresh) enable_policy_refresh "$2" ;;
             disable-refresh) systemctl disable --now adaptivevpn-policy-refresh.timer 9>&- ;;
             *) die 'Unknown policy command' ;;

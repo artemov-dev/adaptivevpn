@@ -22,6 +22,7 @@ import (
 	"adaptivevpn/internal/reconnect"
 	"adaptivevpn/internal/transport/connectip"
 	"adaptivevpn/internal/tunnel"
+	"adaptivevpn/internal/vpncontrol"
 	"adaptivevpn/internal/windowsnet"
 	"golang.org/x/sys/windows"
 )
@@ -72,22 +73,18 @@ func main() {
 }
 
 func enroll() error {
-	folder, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
-	if err != nil {
-		return fmt.Errorf("locate the Windows user profile: %w", err)
-	}
 	link, err := readInvitation()
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	path, err := enrollment.Import(ctx, link, filepath.Join(folder, "AdaptiveVPN", "Profiles"))
+	path, err := vpncontrol.ImportProfile(ctx, link)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Profile ready: %s\n", path)
-	if err := rememberFirstProfile(path); err != nil {
+	if err := vpncontrol.SaveProfile(path, true); err != nil {
 		fmt.Fprintln(os.Stderr, "avp-client:", err)
 	}
 	fmt.Printf("Connect with the Windows service: avp-client connect -config \"%s\"\n", path)

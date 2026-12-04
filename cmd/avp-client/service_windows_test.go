@@ -4,15 +4,17 @@ import (
 	"io"
 	"testing"
 	"time"
+
+	"adaptivevpn/internal/vpncontrol"
 )
 
 func TestServiceDisconnectWaitsForWorkerCleanup(t *testing.T) {
 	reader, writer := io.Pipe()
 	defer reader.Close()
 	defer writer.Close()
-	session := &serviceSession{reply: serviceReply{State: "connected"}, lease: writer, done: make(chan struct{})}
+	session := &serviceSession{reply: vpncontrol.Reply{State: "connected"}, lease: writer, done: make(chan struct{})}
 	service := &vpnService{active: session}
-	disconnected := make(chan serviceReply, 1)
+	disconnected := make(chan vpncontrol.Reply, 1)
 	go func() { disconnected <- service.disconnect() }()
 
 	eof := make(chan error, 1)

@@ -47,22 +47,22 @@ static int finish_call(struct avp_callbacks *callbacks, JNIEnv *env, int attache
     return ok;
 }
 
-int avp_protect(struct avp_callbacks *callbacks, int fd) {
+int avp_protect(struct avp_callbacks *callbacks, int fd, jlong network) {
     int attached;
     JNIEnv *env = get_env(callbacks, &attached);
     if (!env) return 0;
-    jboolean protected = (*env)->CallBooleanMethod(env, callbacks->service, callbacks->protect, (jint)fd);
-    return finish_call(callbacks, env, attached) && protected == JNI_TRUE;
+    jint result = (*env)->CallIntMethod(env, callbacks->service, callbacks->protect, (jint)fd, network);
+    return finish_call(callbacks, env, attached) ? result : 0;
 }
 
-int avp_establish(struct avp_callbacks *callbacks, const char *settings) {
+int avp_establish(struct avp_callbacks *callbacks, const char *settings, jlong network) {
     int attached;
     JNIEnv *env = get_env(callbacks, &attached);
     if (!env) return -1;
     jstring text = (*env)->NewStringUTF(env, settings);
     jint fd = -1;
     if (text) {
-        fd = (*env)->CallIntMethod(env, callbacks->service, callbacks->establish, text);
+        fd = (*env)->CallIntMethod(env, callbacks->service, callbacks->establish, text, network);
         (*env)->DeleteLocalRef(env, text);
     }
     return finish_call(callbacks, env, attached) ? fd : -1;
@@ -113,9 +113,9 @@ Java_dev_adaptivevpn_client_VpnClientService_runNative(
         close(stop_fd);
         return NULL;
     }
-    callbacks.protect = (*env)->GetMethodID(env, type, "protectSocket", "(I)Z");
+    callbacks.protect = (*env)->GetMethodID(env, type, "protectSocket", "(IJ)I");
     if (callbacks.protect) {
-        callbacks.establish = (*env)->GetMethodID(env, type, "establishTunnel", "(Ljava/lang/String;)I");
+        callbacks.establish = (*env)->GetMethodID(env, type, "establishTunnel", "(Ljava/lang/String;J)I");
     }
     if (callbacks.establish) {
         callbacks.connected = (*env)->GetMethodID(env, type, "connected", "(JZ)V");

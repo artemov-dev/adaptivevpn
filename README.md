@@ -2,7 +2,7 @@
 
 VPN для собственного VPS. Windows и Android могут направлять трафик к подсетям из списка RU напрямую. На Android администратор также может исключить из VPN отдельные приложения.
 
-[Выпуск v0.1.10 для Windows, Linux и Android](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.10) · [Скачать APK](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.10/AdaptiveVPN-Android-v0.1.10.apk) · [Журнал изменений](CHANGELOG.md)
+[Выпуск v0.1.11 для Windows, Linux и Android](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.11) · [Скачать APK](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.11/AdaptiveVPN-Android-v0.1.11.apk) · [Журнал изменений](CHANGELOG.md)
 
 ## Быстрый старт в Windows
 
@@ -11,12 +11,14 @@ VPN для собственного VPS. Windows и Android могут напр�
 Один раз откройте PowerShell от имени администратора под своей учётной записью и установите клиент со службой Windows.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.10/scripts/Install-AVPClient.ps1'))) -Service
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.11/scripts/Install-AVPClient.ps1'))) -Service
 ```
 
-Wintun входит в архив клиента на GitHub. Откройте новое обычное окно PowerShell для работы с `avp-admin` и `avp-client`. Служба запускается вместе с Windows и ждёт команды подключения.
+Откройте **AdaptiveVPN** с рабочего стола. В окне доступны подключение VPN, устройства, приглашения с QR-кодом, управление VPS и правилами. Для работы с `avp-admin` и `avp-client` откройте новое обычное окно PowerShell.
 
 [Обновление и удаление службы](docs/CLIENTS.md#обновление-и-удаление-службы-windows) · [Установка клиента без службы](docs/CLIENTS.md#установка-в-windows)
+
+Для обновления с прежней версии закройте окно приложения и добавьте `-Action Reinstall`. Также доступна [установка из локального архива](docs/CLIENTS.md#графическое-окно-windows).
 
 ### Параметры VPS
 
@@ -110,7 +112,7 @@ avp-admin policy add-app com.example.app
         *) printf '%s\n' 'AdaptiveVPN supports Linux AMD64 and ARM64' >&2; exit 1 ;;
     esac
 
-    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.10
+    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.11
     archive="avp-linux-$arch.tar.gz"
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT

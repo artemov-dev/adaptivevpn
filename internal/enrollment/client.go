@@ -104,6 +104,12 @@ func Import(ctx context.Context, link, storage string) (string, error) {
 	return path, nil
 }
 
+// InvitationExpiry validates an invitation without registering a device.
+func InvitationExpiry(link string) (time.Time, error) {
+	invite, _, _, err := parseLink(link)
+	return invite.ExpiresAt, err
+}
+
 func parseLink(link string) (Invitation, *url.URL, *x509.CertPool, error) {
 	var invite Invitation
 	payload, ok := strings.CutPrefix(link, linkPrefix)

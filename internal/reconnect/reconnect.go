@@ -22,10 +22,17 @@ const (
 // Run retries a lost session after the first connection. The attempt calls ready
 // after its network settings are active and releases them before returning.
 func Run(ctx context.Context, attempt func(context.Context, func()) error, waiting func(time.Duration)) error {
-	return run(ctx, attempt, waiting, firstDelay)
+	return run(ctx, attempt, waiting, firstDelay, maxRetries)
 }
 
-func run(ctx context.Context, attempt func(context.Context, func()) error, waiting func(time.Duration), initialDelay time.Duration) error {
+// RunPersistent keeps recovering a previously established mobile session through
+// transient failures until it is stopped. A change of network can also interrupt
+// the initial handshake and should not require a separate Connect action.
+func RunPersistent(ctx context.Context, attempt func(context.Context, func()) error, waiting func(time.Duration)) error {
+	return run(ctx, attempt, waiting, firstDelay, -1)
+}
+
+func run(ctx context.Context, attempt func(context.Context, func()) error, waiting func(time.Duration), initialDelay time.Duration, retryLimit int) error {
 	connected := false
 	retries := 0
 	delay := initialDelay
@@ -48,10 +55,14 @@ func run(ctx context.Context, attempt func(context.Context, func()) error, waiti
 			}
 			return ctx.Err()
 		}
-		if !connected || (err != nil && !connectip.IsTemporary(err) && !errors.Is(err, ErrNetworkChanged)) {
+		networkChanged := errors.Is(err, ErrNetworkChanged)
+		if !connected && !(retryLimit < 0 && networkChanged) {
 			return err
 		}
-		if retries == maxRetries {
+		if err != nil && !connectip.IsTemporary(err) && !networkChanged {
+			return err
+		}
+		if retries == retryLimit {
 			if err == nil {
 				return errors.New("automatic VPN recovery exhausted")
 			}
