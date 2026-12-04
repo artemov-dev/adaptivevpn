@@ -28,6 +28,7 @@ type SSHOptions struct {
 	IdentityFile string
 	KnownHosts   string
 	Batch        bool
+	NoWindow     bool
 }
 
 func (opts SSHOptions) validate() error {
@@ -45,7 +46,11 @@ func (opts SSHOptions) command(ctx context.Context, args ...string) *exec.Cmd {
 	if executable == "" {
 		executable = "ssh"
 	}
-	return exec.CommandContext(ctx, executable, append(opts.args(), args...)...)
+	cmd := exec.CommandContext(ctx, executable, append(opts.args(), args...)...)
+	if opts.NoWindow {
+		hideConsole(cmd)
+	}
+	return cmd
 }
 
 func (opts SSHOptions) args() []string {

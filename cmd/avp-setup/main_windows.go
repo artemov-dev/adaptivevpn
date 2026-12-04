@@ -1,15 +1,12 @@
 package main
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"unsafe"
 
+	"adaptivevpn/internal/setup"
 	"golang.org/x/sys/windows"
 )
 
@@ -120,53 +117,20 @@ func (w *wizard) start(hwnd windows.Handle) {
 		setText(hwnd, idStatus, "Укажите SSH-алиас или адрес в формате user@хост.")
 		return
 	}
-	sshPort, ok := port(text(hwnd, idSSHPort), 0)
+	sshPort, ok := setup.DesktopPort(text(hwnd, idSSHPort), 0)
 	if !ok {
 		setText(hwnd, idStatus, "Укажите SSH-порт от 1 до 65535 или оставьте поле пустым.")
 		return
 	}
-	vpnPort, ok := port(text(hwnd, idVPNPort), 443)
+	vpnPort, ok := setup.DesktopPort(text(hwnd, idVPNPort), 443)
 	if !ok {
 		setText(hwnd, idStatus, "Укажите UDP-порт VPN от 1 до 65535.")
 		return
 	}
 
-	local, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+	dir, process, err := setup.StartDesktopInstall(target, sshPort, vpnPort)
 	if err != nil {
-		setText(hwnd, idStatus, "Не удалось найти каталог текущего пользователя.")
-		return
-	}
-	key := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%d", target, sshPort, vpnPort))
-	dir := filepath.Join(local, "AdaptiveVPN", "OwnerProfiles", fmt.Sprintf("%x", key[:16]))
-	exe, err := os.Executable()
-	if err != nil {
-		setText(hwnd, idStatus, "Не удалось определить путь к мастеру установки.")
-		return
-	}
-	admin := filepath.Join(filepath.Dir(exe), "avp-admin.exe")
-	if !regularFile(admin) {
-		setText(hwnd, idStatus, "Поместите avp-admin.exe рядом с мастером установки.")
-		return
-	}
-	system, err := windows.GetSystemDirectory()
-	if err != nil {
-		setText(hwnd, idStatus, "Не удалось определить системный каталог Windows.")
-		return
-	}
-	ssh := filepath.Join(system, "OpenSSH", "ssh.exe")
-	if !regularFile(ssh) {
-		setText(hwnd, idStatus, "Установите компонент Windows «Клиент OpenSSH» и повторите попытку.")
-		return
-	}
-
-	args := []string{"setup", "-pause-on-error", "-ssh", ssh, "-port", strconv.Itoa(vpnPort), "-output", dir}
-	if sshPort != 0 {
-		args = append(args, "-ssh-port", strconv.Itoa(sshPort))
-	}
-	args = append(args, "--", target)
-	process, err := startConsole(admin, args)
-	if err != nil {
-		setText(hwnd, idStatus, "Не удалось открыть окно установки: "+err.Error())
+		setText(hwnd, idStatus, err.Error())
 		return
 	}
 	w.profileDir = dir
@@ -175,7 +139,7 @@ func (w *wizard) start(hwnd windows.Handle) {
 	setEnabled(hwnd, idProfile, false)
 	setText(hwnd, idStatus, "Установка идёт в окне SSH. Там виден ход работы и запросы OpenSSH.")
 	go func() {
-		w.done <- waitConsole(process)
+		w.done <- setup.WaitDesktopInstall(process)
 		postMessage.Call(uintptr(hwnd), wmInstallEnded, 0, 0)
 	}()
 }
@@ -184,55 +148,6 @@ func (w *wizard) enableInputs(hwnd windows.Handle, enabled bool) {
 	for _, id := range []int{idSSHTarget, idSSHPort, idVPNPort, idOK, idCancel} {
 		setEnabled(hwnd, id, enabled)
 	}
-}
-
-func regularFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
-}
-
-func port(text string, defaultPort int) (int, bool) {
-	if value := strings.TrimSpace(text); value != "" {
-		port, err := strconv.ParseUint(value, 10, 16)
-		return int(port), err == nil && port > 0
-	}
-	return defaultPort, true
-}
-
-func startConsole(exe string, args []string) (windows.Handle, error) {
-	app, err := windows.UTF16PtrFromString(exe)
-	if err != nil {
-		return 0, err
-	}
-	command, err := windows.UTF16FromString(windows.ComposeCommandLine(append([]string{exe}, args...)))
-	if err != nil {
-		return 0, err
-	}
-	start := windows.StartupInfo{}
-	start.Cb = uint32(unsafe.Sizeof(start))
-	var process windows.ProcessInformation
-	// The console process gets its own standard handles so OpenSSH can prompt normally.
-	if err := windows.CreateProcess(app, &command[0], nil, nil, false, windows.CREATE_NEW_CONSOLE,
-		nil, nil, &start, &process); err != nil {
-		return 0, err
-	}
-	_ = windows.CloseHandle(process.Thread)
-	return process.Process, nil
-}
-
-func waitConsole(process windows.Handle) error {
-	defer windows.CloseHandle(process)
-	if _, err := windows.WaitForSingleObject(process, windows.INFINITE); err != nil {
-		return err
-	}
-	var code uint32
-	if err := windows.GetExitCodeProcess(process, &code); err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("installer exited with code %d", code)
-	}
-	return nil
 }
 
 func text(hwnd windows.Handle, id uintptr) string {

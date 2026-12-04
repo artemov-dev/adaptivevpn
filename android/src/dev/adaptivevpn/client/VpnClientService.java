@@ -8,7 +8,11 @@ import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.IpPrefix;
 import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.VpnService;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
 import java.io.File;
@@ -28,6 +32,8 @@ public final class VpnClientService extends VpnService {
     private static volatile String status = "VPN отключён";
     private ParcelFileDescriptor stopSignal;
     private ParcelFileDescriptor tunnel;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private volatile long activeNetworkHandle;
     private volatile Set<String> localExcludedApps = Collections.emptySet();
     private boolean stopping;
 
@@ -71,6 +77,7 @@ public final class VpnClientService extends VpnService {
             return START_NOT_STICKY;
         }
         try {
+            watchUnderlyingNetwork();
             ParcelFileDescriptor[] signal = ParcelFileDescriptor.createPipe();
             stopSignal = signal[1];
             int readFd = signal[0].detachFd();
@@ -79,7 +86,7 @@ public final class VpnClientService extends VpnService {
                 String error = runNative(profile.getAbsolutePath(), cache.getAbsolutePath(), readFd);
                 getMainExecutor().execute(() -> finishConnection(error));
             }, "avp-tunnel").start();
-        } catch (IOException error) {
+        } catch (IOException | RuntimeException error) {
             finishConnection("Не удалось запустить VPN");
         }
         return START_NOT_STICKY;
@@ -96,6 +103,7 @@ public final class VpnClientService extends VpnService {
     }
 
     private synchronized void finishConnection(String error) {
+        stopWatchingNetwork();
         closeStopSignal();
         closeTunnel();
         if (error == null || stopping) {
@@ -138,31 +146,85 @@ public final class VpnClientService extends VpnService {
     }
 
     @Override public void onDestroy() {
+        stopWatchingNetwork();
         if (busy) {
             requestStop();
         }
         super.onDestroy();
     }
 
-    // Called by the Go transport before its UDP socket sends any packets.
-    private boolean protectSocket(int fd) {
-        return protect(fd);
+    private void watchUnderlyingNetwork() {
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            private Network current;
+
+            @Override public void onAvailable(Network network) {
+                current = network;
+                activeNetworkHandle = 0;
+            }
+
+            @Override public void onBlockedStatusChanged(Network network, boolean blocked) {
+                if (network.equals(current)) {
+                    activeNetworkHandle = blocked ? 0 : network.getNetworkHandle();
+                }
+            }
+
+            @Override public void onLost(Network network) {
+                if (network.equals(current)) {
+                    current = null;
+                    activeNetworkHandle = 0;
+                }
+            }
+        };
+        NetworkRequest request = new NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build();
+        manager.registerBestMatchingNetworkCallback(request, callback, new Handler(Looper.getMainLooper()));
+        networkCallback = callback;
+    }
+
+    private void stopWatchingNetwork() {
+        if (networkCallback != null) {
+            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);
+            networkCallback = null;
+            activeNetworkHandle = 0;
+        }
+    }
+
+    // Called by Go before the socket is used. Duplicating the descriptor leaves
+    // ownership with Go while Android binds the same socket to the chosen network.
+    private int protectSocket(int fd, long network) {
+        if (network != activeNetworkHandle) {
+            return -1;
+        }
+        if (!protect(fd)) {
+            return 0;
+        }
+        try (ParcelFileDescriptor socket = ParcelFileDescriptor.fromFd(fd)) {
+            Network.fromNetworkHandle(network).bindSocket(socket.getFileDescriptor());
+            return 1;
+        } catch (IOException failure) {
+            return -1;
+        }
     }
 
     private long networkHandle() {
-        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
-        Network network = manager.getActiveNetwork();
-        return network == null ? 0 : network.getNetworkHandle();
+        return activeNetworkHandle;
     }
 
-    private synchronized int establishTunnel(String encoded) {
+    private synchronized int establishTunnel(String encoded, long network) {
         if (stopping) {
             return -1;
+        }
+        if (network != activeNetworkHandle) {
+            return -3;
         }
         try {
             JSONObject settings = new JSONObject(encoded);
             Builder builder = new Builder()
                     .setSession("AdaptiveVPN")
+                    .setUnderlyingNetworks(new Network[]{Network.fromNetworkHandle(network)})
                     .setMtu(settings.getInt("mtu"))
                     .addAddress(settings.getString("address"), 32)
                     .addRoute("0.0.0.0", 0);
@@ -215,8 +277,9 @@ public final class VpnClientService extends VpnService {
 
     private synchronized void reconnecting() {
         if (!stopping) {
-            status = "Переподключение VPN…";
-            Log.i(TAG, "RECONNECTING");
+            boolean available = networkHandle() != 0;
+            status = available ? "Переподключение VPN…" : "Ожидание сети…";
+            Log.i(TAG, available ? "RECONNECTING" : "WAITING_FOR_NETWORK");
         }
     }
 

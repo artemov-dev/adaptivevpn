@@ -274,7 +274,7 @@ func saveInvitationQR(path, link string) error {
 func usage() {
 	fmt.Fprintln(os.Stderr, "Usage: avp-admin target set <host> | target show | target clear")
 	fmt.Fprintln(os.Stderr, "       avp-admin {setup|status|logs|start|stop|restart|update|uninstall} [options] [host]")
-	fmt.Fprintln(os.Stderr, "       avp-admin policy {show|list-apps|enable-refresh|disable-refresh} [SSH options] [host]")
+	fmt.Fprintln(os.Stderr, "       avp-admin policy {show|list-apps|refresh-status|enable-refresh|disable-refresh} [SSH options] [host]")
 	fmt.Fprintln(os.Stderr, "       avp-admin policy refresh-ru [-date YYYY-MM-DD] [SSH options] [host]")
 	fmt.Fprintln(os.Stderr, "       avp-admin policy {add-app|remove-app} [SSH options] [host] <package>")
 	fmt.Fprintln(os.Stderr, "       avp-admin invite create -name <device> [-ttl 30m] [-qr invitation.png] [SSH options] [host]")

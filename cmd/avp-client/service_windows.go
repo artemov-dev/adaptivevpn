@@ -16,103 +16,15 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"adaptivevpn/internal/config"
+	"adaptivevpn/internal/vpncontrol"
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 )
 
-const (
-	vpnServiceName = "AdaptiveVPN"
-	controlPipe    = `\\.\pipe\AdaptiveVPN.Control`
-	maxControlLine = 384 << 10
-	connectWait    = 45 * time.Second
-	disconnectWait = 30 * time.Second
-)
-
-type serviceRequest struct {
-	Action   string                 `json:"action"`
-	Profile  string                 `json:"profile,omitempty"`
-	Material *config.ClientMaterial `json:"material,omitempty"`
-}
-
-type serviceReply struct {
-	State   string `json:"state,omitempty"`
-	Profile string `json:"profile,omitempty"`
-	Failure string `json:"failure,omitempty"`
-	Error   string `json:"error,omitempty"`
-}
-
-func readControlLine(reader *bufio.Reader, value any) error {
-	line, err := reader.ReadSlice('\n')
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(line, value)
-}
-
-func serviceProcessID() (uint32, error) {
-	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
-	if err != nil {
-		return 0, err
-	}
-	defer windows.CloseServiceHandle(scm)
-	service, err := windows.OpenService(scm, windows.StringToUTF16Ptr(vpnServiceName), windows.SERVICE_QUERY_STATUS)
-	if err != nil {
-		return 0, err
-	}
-	defer windows.CloseServiceHandle(service)
-	var status windows.SERVICE_STATUS_PROCESS
-	var needed uint32
-	err = windows.QueryServiceStatusEx(service, windows.SC_STATUS_PROCESS_INFO, (*byte)(unsafe.Pointer(&status)), uint32(unsafe.Sizeof(status)), &needed)
-	if err != nil {
-		return 0, err
-	}
-	if status.CurrentState != windows.SERVICE_RUNNING || status.ProcessId == 0 {
-		return 0, errors.New("the AdaptiveVPN service is stopped")
-	}
-	return status.ProcessId, nil
-}
-
-func callService(request serviceRequest) (serviceReply, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	// FILE_WRITE_DATA permits writes without granting FILE_CREATE_PIPE_INSTANCE.
-	conn, err := winio.DialPipeAccess(ctx, controlPipe, windows.GENERIC_READ|windows.FILE_WRITE_DATA)
-	if err != nil {
-		return serviceReply{}, fmt.Errorf("connect to the AdaptiveVPN Windows service: %w", err)
-	}
-	defer conn.Close()
-	// Authenticate the server against SCM before sending profile credentials.
-	handle, ok := conn.(interface{ Fd() uintptr })
-	var pid uint32
-	if !ok || windows.GetNamedPipeServerProcessId(windows.Handle(handle.Fd()), &pid) != nil {
-		return serviceReply{}, errors.New("could not identify the AdaptiveVPN service")
-	}
-	expected, err := serviceProcessID()
-	if err != nil {
-		return serviceReply{}, fmt.Errorf("query the AdaptiveVPN Windows service: %w", err)
-	}
-	if pid != expected {
-		return serviceReply{}, errors.New("the control pipe does not belong to the AdaptiveVPN service")
-	}
-	if err := conn.SetDeadline(time.Now().Add(connectWait + 5*time.Second)); err != nil {
-		return serviceReply{}, err
-	}
-	if err := json.NewEncoder(conn).Encode(request); err != nil {
-		return serviceReply{}, err
-	}
-	var reply serviceReply
-	if err := readControlLine(bufio.NewReaderSize(conn, maxControlLine), &reply); err != nil {
-		return serviceReply{}, err
-	}
-	if reply.Error != "" {
-		return reply, errors.New(reply.Error)
-	}
-	return reply, nil
-}
+const disconnectWait = 30 * time.Second
 
 func runServiceMode(args []string) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -137,16 +49,16 @@ func runServiceMode(args []string) error {
 	if err != nil {
 		return err
 	}
-	return svc.Run(vpnServiceName, &vpnService{exe: exe, owner: owner})
+	return svc.Run(vpncontrol.ServiceName, &vpnService{exe: exe, owner: owner})
 }
 
 func runServiceWorker() error {
 	if !stdinIsPipe() {
 		return errors.New("missing service worker input")
 	}
-	input := bufio.NewReaderSize(os.Stdin, maxControlLine)
+	input := bufio.NewReaderSize(os.Stdin, vpncontrol.MaxMessage)
 	var material config.ClientMaterial
-	if err := readControlLine(input, &material); err != nil {
+	if err := vpncontrol.ReadMessage(input, &material); err != nil {
 		return errors.New("invalid service worker profile")
 	}
 	profile, err := material.Load()
@@ -175,7 +87,7 @@ func runServiceWorker() error {
 }
 
 type serviceSession struct {
-	reply serviceReply
+	reply vpncontrol.Reply
 	lease io.WriteCloser
 	ready chan struct{}
 	done  chan struct{}
@@ -187,7 +99,7 @@ type vpnService struct {
 
 	mu      sync.Mutex
 	active  *serviceSession
-	last    serviceReply
+	last    vpncontrol.Reply
 	closing bool
 }
 
@@ -195,7 +107,7 @@ func (s *vpnService) Execute(_ []string, requests <-chan svc.ChangeRequest, stat
 	status <- svc.Status{State: svc.StartPending}
 	// The owner has generic read and data writes, but cannot create server instances.
 	dacl := "D:P(A;;GA;;;SY)(A;;0x12008b;;;" + s.owner.String() + ")"
-	listener, err := winio.ListenPipe(controlPipe, &winio.PipeConfig{SecurityDescriptor: dacl})
+	listener, err := winio.ListenPipe(vpncontrol.PipeName, &winio.PipeConfig{SecurityDescriptor: dacl})
 	if err != nil {
 		return false, uint32(windows.ERROR_OPEN_FAILED)
 	}
@@ -254,15 +166,15 @@ func (s *vpnService) stop(status chan<- svc.Status) (bool, uint32) {
 
 func (s *vpnService) serve(conn net.Conn) {
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(connectWait + 5*time.Second)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(vpncontrol.ConnectWait + 5*time.Second)); err != nil {
 		return
 	}
-	var request serviceRequest
-	if err := readControlLine(bufio.NewReaderSize(conn, maxControlLine), &request); err != nil {
-		_ = json.NewEncoder(conn).Encode(serviceReply{Error: "invalid service request"})
+	var request vpncontrol.Request
+	if err := vpncontrol.ReadMessage(bufio.NewReaderSize(conn, vpncontrol.MaxMessage), &request); err != nil {
+		_ = json.NewEncoder(conn).Encode(vpncontrol.Reply{Error: "invalid service request"})
 		return
 	}
-	var reply serviceReply
+	var reply vpncontrol.Reply
 	switch request.Action {
 	case "connect":
 		reply = s.connect(request)
@@ -276,26 +188,26 @@ func (s *vpnService) serve(conn net.Conn) {
 	_ = json.NewEncoder(conn).Encode(reply)
 }
 
-func (s *vpnService) status() serviceReply {
+func (s *vpnService) status() vpncontrol.Reply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.active != nil {
 		return s.active.reply
 	}
 	if s.last.State == "" {
-		return serviceReply{State: "disconnected"}
+		return vpncontrol.Reply{State: "disconnected"}
 	}
 	return s.last
 }
 
-func (s *vpnService) connect(request serviceRequest) serviceReply {
+func (s *vpnService) connect(request vpncontrol.Request) vpncontrol.Reply {
 	if request.Material == nil || request.Profile == "" {
-		return serviceReply{Error: "a client profile is required"}
+		return vpncontrol.Reply{Error: "a client profile is required"}
 	}
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
-		return serviceReply{Error: "the AdaptiveVPN service is stopping"}
+		return vpncontrol.Reply{Error: "the AdaptiveVPN service is stopping"}
 	}
 	session := s.active
 	if session == nil {
@@ -303,16 +215,16 @@ func (s *vpnService) connect(request serviceRequest) serviceReply {
 		session, err = s.start(request)
 		if err != nil {
 			s.mu.Unlock()
-			return serviceReply{Error: err.Error()}
+			return vpncontrol.Reply{Error: err.Error()}
 		}
 		s.active = session
 	} else if !strings.EqualFold(session.reply.Profile, request.Profile) {
 		s.mu.Unlock()
-		return serviceReply{Error: "disconnect the current profile before connecting a different one"}
+		return vpncontrol.Reply{Error: "disconnect the current profile before connecting a different one"}
 	}
 	s.mu.Unlock()
 
-	timeout := time.NewTimer(connectWait)
+	timeout := time.NewTimer(vpncontrol.ConnectWait)
 	defer timeout.Stop()
 	select {
 	case <-session.ready:
@@ -324,7 +236,7 @@ func (s *vpnService) connect(request serviceRequest) serviceReply {
 	return session.reply
 }
 
-func (s *vpnService) start(request serviceRequest) (*serviceSession, error) {
+func (s *vpnService) start(request vpncontrol.Request) (*serviceSession, error) {
 	cmd := exec.Command(s.exe, "-service-worker")
 	cmd.Dir = filepath.Dir(s.exe)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
@@ -346,7 +258,7 @@ func (s *vpnService) start(request serviceRequest) (*serviceSession, error) {
 	}
 
 	session := &serviceSession{
-		reply: serviceReply{State: "connecting", Profile: request.Profile},
+		reply: vpncontrol.Reply{State: "connecting", Profile: request.Profile},
 		lease: lease, ready: make(chan struct{}), done: make(chan struct{}),
 	}
 	go s.monitor(session, cmd, output, &failure, request.Material)
@@ -420,10 +332,10 @@ func (s *vpnService) beginDisconnect() *serviceSession {
 	return session
 }
 
-func (s *vpnService) disconnect() serviceReply {
+func (s *vpnService) disconnect() vpncontrol.Reply {
 	session := s.beginDisconnect()
 	if session == nil {
-		return serviceReply{State: "disconnected"}
+		return vpncontrol.Reply{State: "disconnected"}
 	}
 	timeout := time.NewTimer(disconnectWait)
 	defer timeout.Stop()
@@ -433,6 +345,6 @@ func (s *vpnService) disconnect() serviceReply {
 		defer s.mu.Unlock()
 		return session.reply
 	case <-timeout.C:
-		return serviceReply{Error: "the VPN is still disconnecting; check avp-client status"}
+		return vpncontrol.Reply{Error: "the VPN is still disconnecting; check avp-client status"}
 	}
 }

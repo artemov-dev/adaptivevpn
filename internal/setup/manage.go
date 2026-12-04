@@ -72,7 +72,7 @@ func Manage(ctx context.Context, opts SSHOptions, action, version string, input 
 func ManagePolicy(ctx context.Context, opts SSHOptions, action, argument string, input io.Reader, output, progress io.Writer) error {
 	args := []string{"policy", action}
 	switch action {
-	case "show", "list-apps", "enable-refresh", "disable-refresh":
+	case "show", "list-apps", "refresh-status", "enable-refresh", "disable-refresh":
 		if argument != "" {
 			return fmt.Errorf("%s takes no additional argument", action)
 		}

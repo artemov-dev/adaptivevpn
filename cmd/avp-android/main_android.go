@@ -96,11 +96,14 @@ func run(callbacks *C.struct_avp_callbacks, profilePath, cachePath string, stopF
 	if err != nil {
 		return fmt.Errorf("invalid client profile: %w", err)
 	}
-	return reconnect.Run(ctx, func(ctx context.Context, ready func()) error {
-		network := C.avp_network(callbacks)
+	return reconnect.RunPersistent(ctx, func(ctx context.Context, ready func()) error {
+		network, err := waitForNetwork(ctx, callbacks)
+		if err != nil {
+			return err
+		}
 		attempt, stop := reconnect.WatchNetwork(ctx, func() bool { return C.avp_network(callbacks) != network })
 		defer stop()
-		err := runAttempt(attempt, callbacks, profile, cachePath, ready)
+		err = runAttempt(attempt, callbacks, network, profile, cachePath, ready)
 		if errors.Is(context.Cause(attempt), reconnect.ErrNetworkChanged) && (err == nil || errors.Is(err, context.Canceled)) {
 			return reconnect.ErrNetworkChanged
 		}
@@ -108,12 +111,31 @@ func run(callbacks *C.struct_avp_callbacks, profilePath, cachePath string, stopF
 	}, func(time.Duration) { C.avp_reconnecting(callbacks) })
 }
 
-func runAttempt(ctx context.Context, callbacks *C.struct_avp_callbacks, profile config.Client, cachePath string, ready func()) error {
-	candidate, cached, err := fetchPolicy(ctx, callbacks, profile, cachePath)
+func waitForNetwork(ctx context.Context, callbacks *C.struct_avp_callbacks) (C.jlong, error) {
+	if network := C.avp_network(callbacks); network > 0 {
+		return network, nil
+	}
+	C.avp_reconnecting(callbacks)
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-ticker.C:
+			if network := C.avp_network(callbacks); network > 0 {
+				return network, nil
+			}
+		}
+	}
+}
+
+func runAttempt(ctx context.Context, callbacks *C.struct_avp_callbacks, network C.jlong, profile config.Client, cachePath string, ready func()) error {
+	candidate, cached, err := fetchPolicy(ctx, callbacks, network, profile, cachePath)
 	if err != nil {
 		return fmt.Errorf("load routing policy: %w", err)
 	}
-	socket, err := protectedSocket(ctx, callbacks)
+	socket, err := protectedSocket(ctx, callbacks, network)
 	if err != nil {
 		return err
 	}
@@ -127,7 +149,7 @@ func runAttempt(ctx context.Context, callbacks *C.struct_avp_callbacks, profile 
 		return err
 	}
 
-	initial, _, err := establish(callbacks, profile, session.Address.Addr(), candidate)
+	initial, _, err := establish(callbacks, network, profile, session.Address.Addr(), candidate)
 	if err != nil {
 		return err
 	}
@@ -153,7 +175,7 @@ func runAttempt(ctx context.Context, callbacks *C.struct_avp_callbacks, profile 
 	replace := func(doc policy.Document) (bool, error) {
 		var installed bool
 		err := device.Replace(func() (io.ReadWriteCloser, error) {
-			file, active, err := establish(callbacks, profile, session.Address.Addr(), doc)
+			file, active, err := establish(callbacks, network, profile, session.Address.Addr(), doc)
 			installed = active
 			return file, err
 		})
@@ -188,7 +210,7 @@ func runAttempt(ctx context.Context, callbacks *C.struct_avp_callbacks, profile 
 	return err
 }
 
-func establish(callbacks *C.struct_avp_callbacks, profile config.Client, address netip.Addr, doc policy.Document) (*os.File, bool, error) {
+func establish(callbacks *C.struct_avp_callbacks, network C.jlong, profile config.Client, address netip.Addr, doc policy.Document) (*os.File, bool, error) {
 	settings, err := json.Marshal(struct {
 		Address  netip.Addr     `json:"address"`
 		MTU      int            `json:"mtu"`
@@ -200,8 +222,11 @@ func establish(callbacks *C.struct_avp_callbacks, profile config.Client, address
 		return nil, false, err
 	}
 	serialized := C.CString(string(settings))
-	fd := int(C.avp_establish(callbacks, serialized))
+	fd := int(C.avp_establish(callbacks, serialized, network))
 	C.free(unsafe.Pointer(serialized))
+	if fd == -3 {
+		return nil, false, reconnect.ErrNetworkChanged
+	}
 	if fd < 0 {
 		// -2 means Android activated a new interface but could not pass its descriptor.
 		return nil, fd == -2, errors.New("could not use the requested Android VPN interface")
@@ -210,8 +235,8 @@ func establish(callbacks *C.struct_avp_callbacks, profile config.Client, address
 	return file, true, err
 }
 
-func fetchPolicy(ctx context.Context, callbacks *C.struct_avp_callbacks, profile config.Client, cachePath string) (policy.Document, bool, error) {
-	socket, err := protectedSocket(ctx, callbacks)
+func fetchPolicy(ctx context.Context, callbacks *C.struct_avp_callbacks, network C.jlong, profile config.Client, cachePath string) (policy.Document, bool, error) {
+	socket, err := protectedSocket(ctx, callbacks, network)
 	if err != nil {
 		return policy.Document{}, false, err
 	}
@@ -219,13 +244,16 @@ func fetchPolicy(ctx context.Context, callbacks *C.struct_avp_callbacks, profile
 	return connectip.CheckPolicy(ctx, profile, cachePath, socket)
 }
 
-func protectedSocket(ctx context.Context, callbacks *C.struct_avp_callbacks) (net.PacketConn, error) {
+func protectedSocket(ctx context.Context, callbacks *C.struct_avp_callbacks, network C.jlong) (net.PacketConn, error) {
 	listener := net.ListenConfig{Control: func(_, _ string, conn syscall.RawConn) error {
-		var protected bool
-		if err := conn.Control(func(fd uintptr) { protected = C.avp_protect(callbacks, C.int(fd)) != 0 }); err != nil {
+		var result C.int
+		if err := conn.Control(func(fd uintptr) { result = C.avp_protect(callbacks, C.int(fd), network) }); err != nil {
 			return err
 		}
-		if !protected {
+		if result < 0 {
+			return reconnect.ErrNetworkChanged
+		}
+		if result == 0 {
 			return errors.New("Android could not protect an outbound VPN socket")
 		}
 		return nil
