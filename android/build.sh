@@ -36,8 +36,9 @@ jar cf "$work/classes.jar" -C "$work/classes" .
     CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$compiler/aarch64-linux-android33-clang" \
         go build -trimpath -buildmode=c-shared -o "$work/lib/arm64-v8a/libavp.so" ./cmd/avp-android
 )
+"$tools/aapt2" compile --dir "$source_dir/res" -o "$work/resources.zip"
 "$tools/aapt2" link -I "$android_jar" --manifest "$source_dir/AndroidManifest.xml" \
-    -A "$source_dir/assets" -o "$work/app.apk"
+    -A "$source_dir/assets" -o "$work/app.apk" "$work/resources.zip"
 (
     cd -- "$work"
     zip -q -j app.apk dex/classes.dex

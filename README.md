@@ -2,7 +2,7 @@
 
 VPN для собственного VPS. Windows и Android могут направлять трафик к подсетям из списка RU напрямую. На Android администратор также может исключить из VPN отдельные приложения.
 
-[Выпуск v0.1.7 для Windows, Linux и Android](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.7) · [Скачать APK](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.7/AdaptiveVPN-Android-v0.1.7.apk) · [Журнал изменений](CHANGELOG.md)
+[Выпуск v0.1.8 для Windows, Linux и Android](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.8) · [Скачать APK](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.8/AdaptiveVPN-Android-v0.1.8.apk) · [Журнал изменений](CHANGELOG.md)
 
 ## Быстрый старт в Windows
 
@@ -11,7 +11,7 @@ VPN для собственного VPS. Windows и Android могут напр�
 Один раз откройте PowerShell от имени администратора под своей учётной записью и установите клиент со службой Windows.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.7/scripts/Install-AVPClient.ps1'))) -Service
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.8/scripts/Install-AVPClient.ps1'))) -Service
 ```
 
 Wintun входит в архив клиента на GitHub. Откройте новое обычное окно PowerShell для работы с `avp-admin` и `avp-client`. Служба запускается вместе с Windows и ждёт команды подключения.
@@ -74,7 +74,7 @@ avp-client connect -config "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\clie
 | Посмотреть состояние и последнюю ошибку | `avp-client status` |
 | Отключить VPN | `avp-client disconnect` |
 
-**Android.** Скопируйте приглашение и нажмите «Вставить ссылку», «Зарегистрировать», затем «Подключить». [Установка и подключение на Android](docs/CLIENTS.md#android)
+**Android.** Скопируйте приглашение. В приложении нажмите «Добавить подключение», «Вставить», «Продолжить» и «Подключить». [Установка и подключение на Android](docs/CLIENTS.md#android)
 
 ### Отзыв доступа устройства
 
@@ -110,7 +110,7 @@ avp-admin policy add-app com.example.app
         *) printf '%s\n' 'AdaptiveVPN supports Linux AMD64 and ARM64' >&2; exit 1 ;;
     esac
 
-    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.7
+    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.8
     archive="avp-linux-$arch.tar.gz"
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT

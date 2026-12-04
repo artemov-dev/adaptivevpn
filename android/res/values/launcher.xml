@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name" translatable="false">AdaptiveVPN</string>
+    <color name="ic_launcher_background">#15263E</color>
+</resources>
