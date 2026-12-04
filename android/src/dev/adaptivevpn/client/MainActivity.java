@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.net.VpnService;
 import android.os.Bundle;
@@ -18,6 +19,13 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
+import java.text.Collator;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 public final class MainActivity extends Activity {
@@ -39,6 +47,7 @@ public final class MainActivity extends Activity {
     private Button importButton;
     private Button scanButton;
     private Button connectButton;
+    private Button appExclusionsButton;
     private EditText invitationInput;
     private TextView status;
     private TextView homeNotice;
@@ -72,6 +81,7 @@ public final class MainActivity extends Activity {
         importButton.setEnabled(canImport);
         scanButton.setEnabled(canImport);
         invitationInput.setEnabled(canImport);
+        appExclusionsButton.setEnabled(!importing);
         connectButton.setEnabled(!importing && (busy || hasProfile));
         connectButton.setActivated(hasProfile);
         updateText(connectButton, getText(busy ? R.string.disconnect : R.string.connect));
@@ -111,6 +121,7 @@ public final class MainActivity extends Activity {
         scanButton = findViewById(R.id.open_qr);
         importButton = findViewById(R.id.import_profile);
         connectButton = findViewById(R.id.connect);
+        appExclusionsButton = findViewById(R.id.app_exclusions);
 
         findViewById(R.id.back).setOnClickListener(v -> closeAddConnection());
         addButton.setOnClickListener(v -> openAddConnection());
@@ -119,6 +130,7 @@ public final class MainActivity extends Activity {
         continueButton.setActivated(true);
         scanButton.setOnClickListener(v -> chooseQrSource());
         importButton.setOnClickListener(v -> chooseProfile());
+        appExclusionsButton.setOnClickListener(v -> chooseExcludedApps());
         connectButton.setOnClickListener(v -> {
             importMessage = null;
             if (VpnClientService.isBusy()) {
@@ -137,6 +149,48 @@ public final class MainActivity extends Activity {
         if (state == null) {
             openInvitation(getIntent());
         }
+    }
+
+    private void chooseExcludedApps() {
+        PackageManager manager = getPackageManager();
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        Map<String, String> labels = new HashMap<>();
+        for (ResolveInfo activity : manager.queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0))) {
+            String name = activity.activityInfo.packageName;
+            if (!getPackageName().equals(name)) {
+                labels.putIfAbsent(name, activity.activityInfo.applicationInfo.loadLabel(manager).toString());
+            }
+        }
+        if (labels.isEmpty()) {
+            showNotice(getString(R.string.no_apps_to_exclude));
+            return;
+        }
+        List<String> packages = new ArrayList<>(labels.keySet());
+        packages.sort(Comparator.comparing((String name) -> labels.get(name), Collator.getInstance())
+                .thenComparing(Comparator.naturalOrder()));
+        Set<String> selected = AppExclusions.read(this);
+        String[] choices = new String[packages.size()];
+        boolean[] checked = new boolean[packages.size()];
+        for (int i = 0; i < packages.size(); i++) {
+            String name = packages.get(i);
+            choices[i] = labels.get(name) + "\n" + name;
+            checked[i] = selected.contains(name);
+        }
+        new AlertDialog.Builder(this).setTitle(R.string.app_exclusions)
+                .setMultiChoiceItems(choices, checked, (dialog, position, enabled) -> {
+                    if (enabled) {
+                        selected.add(packages.get(position));
+                    } else {
+                        selected.remove(packages.get(position));
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.save_app_exclusions, (dialog, button) -> {
+                    AppExclusions.save(this, selected);
+                    showNotice(getString(VpnClientService.isBusy()
+                            ? R.string.app_exclusions_reconnect : R.string.app_exclusions_saved));
+                })
+                .show();
     }
 
     private boolean isAddingConnection() {
@@ -308,12 +362,12 @@ public final class MainActivity extends Activity {
     private void pasteInvitation() {
         String link = readClipboardText();
         if (!isInvitationLink(link)) {
-            showAddStatus(link.isEmpty() ? "Буфер обмена пуст. Скопируйте ссылку-приглашение"
+            showNotice(link.isEmpty() ? "Буфер обмена пуст. Скопируйте ссылку-приглашение"
                     : "Скопируйте полную ссылку-приглашение AdaptiveVPN");
             return;
         }
         fillInvitation(link);
-        showAddStatus(null);
+        showNotice(null);
     }
 
     private void fillInvitation(String link) {
@@ -324,7 +378,7 @@ public final class MainActivity extends Activity {
     private void submitInvitation() {
         String link = invitationInput.getText().toString().trim();
         if (!isInvitationLink(link)) {
-            showAddStatus(link.isEmpty() ? "Введите ссылку-приглашение"
+            showNotice(link.isEmpty() ? "Введите ссылку-приглашение"
                     : "Проверьте ссылку-приглашение AdaptiveVPN");
             return;
         }
@@ -359,13 +413,13 @@ public final class MainActivity extends Activity {
         openAddConnection();
         String link = value == null ? "" : value.trim();
         if (!isInvitationLink(link)) {
-            showAddStatus("Проверьте ссылку-приглашение AdaptiveVPN");
+            showNotice("Проверьте ссылку-приглашение AdaptiveVPN");
             return;
         }
         fillInvitation(link);
     }
 
-    private void showAddStatus(String message) {
+    private void showNotice(String message) {
         importMessage = message;
         updateControls();
     }

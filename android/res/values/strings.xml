@@ -11,4 +11,9 @@
     <string name="open_qr">Открыть QR-код</string>
     <string name="import_profile">Импортировать профиль</string>
     <string name="add_connection_hint">Добавьте подключение по приглашению или файлу профиля</string>
+    <string name="app_exclusions">Приложения без VPN</string>
+    <string name="save_app_exclusions">Сохранить</string>
+    <string name="app_exclusions_saved">Исключения сохранены для этого телефона</string>
+    <string name="app_exclusions_reconnect">Переподключите VPN, чтобы применить исключения</string>
+    <string name="no_apps_to_exclude">На телефоне нет приложений для выбора</string>
 </resources>
