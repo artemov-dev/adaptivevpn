@@ -27,6 +27,18 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "connect", "status", "disconnect":
+			os.Exit(runServiceCommand(os.Args[1], os.Args[2:]))
+		case "-service", "-service-worker":
+			if err := runServiceMode(os.Args[1:]); err != nil {
+				fmt.Fprintln(os.Stderr, "avp-client:", err)
+				os.Exit(1)
+			}
+			return
+		}
+	}
 	if len(os.Args) > 1 && os.Args[1] == "enroll" {
 		if len(os.Args) != 2 {
 			fmt.Fprintln(os.Stderr, "Usage: avp-client enroll (reads the invitation from the console or standard input)")
@@ -75,7 +87,11 @@ func enroll() error {
 		return err
 	}
 	fmt.Printf("Profile ready: %s\n", path)
-	fmt.Printf("Connect from an elevated terminal: avp-client -config \"%s\"\n", path)
+	if err := rememberFirstProfile(path); err != nil {
+		fmt.Fprintln(os.Stderr, "avp-client:", err)
+	}
+	fmt.Printf("Connect with the Windows service: avp-client connect -config \"%s\"\n", path)
+	fmt.Printf("Connect in an administrator terminal: avp-client -config \"%s\"\n", path)
 	return nil
 }
 
@@ -162,15 +178,19 @@ func supervise(ctx context.Context, path string) error {
 }
 
 func runWorker(ctx context.Context, path string) (err error) {
+	profile, err := config.LoadClient(path)
+	if err != nil {
+		return err
+	}
+	return runNetwork(ctx, profile, path+".policy.json")
+}
+
+func runNetwork(ctx context.Context, profile config.Client, cache string) (err error) {
 	lock, err := windowsnet.Lock()
 	if err != nil {
 		return err
 	}
 	defer windows.CloseHandle(lock)
-	profile, err := config.LoadClient(path)
-	if err != nil {
-		return err
-	}
 	guard, err := windowsnet.BlockOutboundIPv6()
 	if err != nil {
 		return err
@@ -180,7 +200,6 @@ func runWorker(ctx context.Context, path string) (err error) {
 			err = fmt.Errorf("release the IPv6 firewall session: %w", cleanup)
 		}
 	}()
-	cache := path + ".policy.json"
 	return reconnect.Run(ctx, func(ctx context.Context, ready func()) error {
 		return runAttempt(ctx, profile, cache, ready)
 	}, func(delay time.Duration) {
@@ -208,7 +227,7 @@ func runAttempt(ctx context.Context, profile config.Client, cache string, ready 
 		return err
 	}
 	defer session.Close()
-	device, err := windowsnet.Open()
+	device, err := windowsnet.Open(ctx)
 	if err != nil {
 		return err
 	}

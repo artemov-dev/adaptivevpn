@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.adaptivevpn.client" android:versionCode="2" android:versionName="0.1.4-preview">
+    package="dev.adaptivevpn.client" android:versionCode="3" android:versionName="0.1.7">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="33" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

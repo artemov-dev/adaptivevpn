@@ -51,19 +51,31 @@ type Enrollment struct {
 	IPv4DNSServers []netip.Addr `json:"ipv4_dns_servers"`
 }
 
+type clientSettings struct {
+	SchemaVersion  int          `json:"schema_version"`
+	Endpoint       string       `json:"endpoint"`
+	IPv4DNSServers []netip.Addr `json:"ipv4_dns_servers"`
+	MTU            int          `json:"mtu"`
+}
+
+type clientFile struct {
+	clientSettings
+	ServerCAFile   string `json:"server_ca_file"`
+	ClientCertFile string `json:"client_cert_file"`
+	ClientKeyFile  string `json:"client_key_file"`
+}
+
 func LoadClient(path string) (Client, error) {
-	var raw struct {
-		SchemaVersion  int          `json:"schema_version"`
-		Endpoint       string       `json:"endpoint"`
-		ServerCAFile   string       `json:"server_ca_file"`
-		ClientCertFile string       `json:"client_cert_file"`
-		ClientKeyFile  string       `json:"client_key_file"`
-		IPv4DNSServers []netip.Addr `json:"ipv4_dns_servers"`
-		MTU            int          `json:"mtu"`
-	}
+	var raw clientFile
 	if err := readJSON(path, &raw); err != nil {
 		return Client{}, err
 	}
+	return raw.clientSettings.load(func() (tls.Certificate, *x509.CertPool, error) {
+		return loadTLSFiles(path, raw.ClientCertFile, raw.ClientKeyFile, raw.ServerCAFile)
+	})
+}
+
+func (raw clientSettings) load(loadTLS func() (tls.Certificate, *x509.CertPool, error)) (Client, error) {
 	endpoint, err := ParseEndpoint(raw.SchemaVersion, raw.Endpoint)
 	if err != nil {
 		return Client{}, err
@@ -79,7 +91,7 @@ func LoadClient(path string) (Client, error) {
 			return Client{}, errors.New("ipv4_dns_servers must contain only unicast IPv4 addresses reachable through the tunnel")
 		}
 	}
-	cert, roots, err := loadTLSFiles(path, raw.ClientCertFile, raw.ClientKeyFile, raw.ServerCAFile)
+	cert, roots, err := loadTLS()
 	if err != nil {
 		return Client{}, err
 	}
@@ -245,23 +257,29 @@ func loadTLSFiles(profilePath, certFile, keyFile, caFile string) (tls.Certificat
 	if certFile == "" || keyFile == "" || caFile == "" {
 		return tls.Certificate{}, nil, errors.New("certificate, key, and CA paths are required")
 	}
-	location := func(file string) string {
-		if filepath.IsAbs(file) {
-			return file
-		}
-		return filepath.Join(filepath.Dir(profilePath), file)
-	}
-	cert, err := tls.LoadX509KeyPair(location(certFile), location(keyFile))
+	cert, err := tls.LoadX509KeyPair(clientFileLocation(profilePath, certFile), clientFileLocation(profilePath, keyFile))
 	if err != nil {
 		return tls.Certificate{}, nil, fmt.Errorf("load TLS certificate and key: %w", err)
 	}
-	pemData, err := os.ReadFile(location(caFile))
+	pemData, err := os.ReadFile(clientFileLocation(profilePath, caFile))
 	if err != nil {
 		return tls.Certificate{}, nil, fmt.Errorf("load TLS CA: %w", err)
 	}
+	roots, err := loadRoots(pemData)
+	return cert, roots, err
+}
+
+func clientFileLocation(profilePath, file string) string {
+	if filepath.IsAbs(file) {
+		return file
+	}
+	return filepath.Join(filepath.Dir(profilePath), file)
+}
+
+func loadRoots(pemData []byte) (*x509.CertPool, error) {
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(pemData) {
-		return tls.Certificate{}, nil, errors.New("TLS CA file contains no usable certificates")
+		return nil, errors.New("TLS CA file contains no usable certificates")
 	}
-	return cert, roots, nil
+	return roots, nil
 }

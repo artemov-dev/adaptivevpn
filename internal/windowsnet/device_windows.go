@@ -1,10 +1,12 @@
 package windowsnet
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wintun"
@@ -34,12 +36,12 @@ func Lock() (windows.Handle, error) {
 	return handle, err
 }
 
-func Open() (*Device, error) {
+func Open(ctx context.Context) (*Device, error) {
 	if existing, err := wintun.OpenAdapter(adapterName); err == nil {
 		existing.Close()
 		return nil, errors.New("an adapter named AdaptiveVPN already exists")
 	}
-	adapter, err := wintun.CreateAdapter(adapterName, adapterName, nil)
+	adapter, err := createAdapter(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("create the Wintun adapter: %w", err)
 	}
@@ -53,6 +55,26 @@ func Open() (*Device, error) {
 		return nil, errors.Join(err, adapter.Close())
 	}
 	return &Device{adapter: adapter, session: session, stop: stop}, nil
+}
+
+func createAdapter(ctx context.Context) (*wintun.Adapter, error) {
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		adapter, err := wintun.CreateAdapter(adapterName, adapterName, nil)
+		if !errors.Is(err, windows.ERROR_NOT_READY) || attempt == 3 {
+			return adapter, err
+		}
+		// The driver can be temporarily unavailable while Windows initializes it.
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 func (d *Device) luid() winipcfg.LUID {

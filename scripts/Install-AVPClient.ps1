@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Install', 'Reinstall', 'Uninstall')]
-    [string] $Action = 'Install'
+    [string] $Action = 'Install',
+    [switch] $Service
 )
 
 & {
@@ -11,7 +12,79 @@ param(
     }
 
     $destination = "$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient"
-    $files = @('avp-admin.exe', 'avp-client.exe', 'avp-setup.exe', 'wintun.dll')
+    $files = @('avp-admin.exe', 'avp-client.exe', 'avp-setup.exe', 'wintun.dll', 'Wintun-LICENSE.txt')
+
+    function Assert-ProtectedAvpPath {
+        param([string] $Path, [System.Security.AccessControl.FileSystemSecurity] $Security)
+        $item = Get-Item -LiteralPath $Path -Force
+        $sections = [Security.AccessControl.AccessControlSections]'Owner, Group, Access'
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Unexpected reparse point at $Path."
+        }
+        # Windows can add auto-inheritance metadata to a protected DACL.
+        $actual = (Get-Acl -LiteralPath $Path).GetSecurityDescriptorSddlForm($sections) -creplace 'D:P(?:AR)?(?:AI)?(?=\()', 'D:P'
+        if ($actual -cne $Security.GetSecurityDescriptorSddlForm($sections)) {
+            throw "Unexpected permissions at $Path."
+        }
+    }
+
+    function New-ProtectedAvpDirectory {
+        param([string] $Path)
+        if (-not [IO.Directory]::Exists($Path)) {
+            if ($PSVersionTable.PSEdition -eq 'Desktop') {
+                $null = [IO.Directory]::CreateDirectory($Path, $directorySecurity)
+            } else {
+                [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($Path), $directorySecurity)
+            }
+        }
+        Assert-ProtectedAvpPath $Path $directorySecurity
+    }
+
+    function Register-AvpService {
+        $null = New-Service -Name 'AdaptiveVPN' -BinaryPathName $serviceCommand -DisplayName 'AdaptiveVPN' -StartupType Automatic
+    }
+
+    function Stop-AvpService {
+        $controller = Get-Service -Name AdaptiveVPN
+        $process = $null
+        try {
+            $serviceProcessId = (Get-CimInstance -ClassName Win32_Service -Filter "Name = 'AdaptiveVPN'").ProcessId
+            if ($serviceProcessId) {
+                $process = Get-Process -Id $serviceProcessId -ErrorAction SilentlyContinue
+            }
+            if ($controller.Status -ne 'Stopped') { Stop-Service -Name AdaptiveVPN }
+            $controller.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
+            # SCM can report Stopped while the executable still has an open handle.
+            if ($process -and -not $process.WaitForExit(30000)) {
+                throw 'The AdaptiveVPN service process did not exit.'
+            }
+        } finally {
+            if ($process) { $process.Dispose() }
+            $controller.Dispose()
+        }
+    }
+
+    function Remove-AvpService {
+        $null = & (Join-Path ([Environment]::SystemDirectory) 'sc.exe') delete AdaptiveVPN
+        if ($LASTEXITCODE -ne 0) { throw 'Could not remove the AdaptiveVPN Windows service.' }
+    }
+
+    if ($Service) {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+        if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw 'Open PowerShell as administrator to install or remove the AdaptiveVPN service.'
+        }
+        $destination = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'AdaptiveVPN'
+        $serviceCommand = '"{0}\avp-client.exe" -service {1}' -f $destination, $identity.User.Value
+        $serviceKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\AdaptiveVPN'
+        $directorySecurity = [Security.AccessControl.DirectorySecurity]::new()
+        # Owner Rights restricts implicit DACL writes on newly created, inherited files.
+        $directorySecurity.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;OICI;0x120089;;;OW)')
+        $fileSecurity = [Security.AccessControl.FileSecurity]::new()
+        $fileSecurity.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)')
+        if (Test-Path -LiteralPath $destination) { Assert-ProtectedAvpPath $destination $directorySecurity }
+    }
 
     function Update-AvpPathValue {
         param([string] $Value, [bool] $Expand)
@@ -30,6 +103,9 @@ param(
         )
         if ($Action -eq 'Uninstall') {
             return $remaining -join ';'
+        }
+        if ($Service) {
+            return (@($destination) + @($remaining | Where-Object { $_ })) -join ';'
         }
         if ($remaining.Count -lt $entries.Count) {
             return $Value
@@ -108,7 +184,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
         }
 
         $api = 'https://api.github.com/repos/artemov-dev/adaptivevpn'
-        $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.6" -UseBasicParsing
+        $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.7" -UseBasicParsing
         $package = "avp-windows-$architecture.zip"
         $asset = $release.assets | Where-Object { $_.name -eq $package }
         if (-not $asset -or $asset.digest -notmatch '^sha256:[0-9a-f]{64}$') {
@@ -116,20 +192,14 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
         }
 
         $avpZip = Join-Path $Work $package
-        $wintunZip = Join-Path $Work 'wintun.zip'
         Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $avpZip
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $wintunZip
 
         $avpHash = $asset.digest.Substring('sha256:'.Length)
-        $wintunHash = '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51'
-        if ((Get-FileHash -LiteralPath $avpZip).Hash -ne $avpHash -or
-            (Get-FileHash -LiteralPath $wintunZip).Hash -ne $wintunHash) {
-            throw 'The downloaded archives failed SHA-256 verification.'
+        if ((Get-FileHash -LiteralPath $avpZip).Hash -ne $avpHash) {
+            throw 'The downloaded archive failed SHA-256 verification.'
         }
 
         Expand-Archive -LiteralPath $avpZip -DestinationPath $Client
-        Expand-Archive -LiteralPath $wintunZip -DestinationPath (Join-Path $Work 'driver')
-        Copy-Item -LiteralPath "$Work\driver\wintun\bin\$architecture\wintun.dll" -Destination $Client
         foreach ($file in $files) {
             if (-not (Test-Path -LiteralPath (Join-Path $Client $file) -PathType Leaf)) {
                 throw "The downloaded package is missing $file."
@@ -140,11 +210,17 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
     $work = "$destination-work-$([guid]::NewGuid())"
     $client = Join-Path $work 'client'
     $backup = Join-Path $work 'backup'
+    if ($Service) { New-ProtectedAvpDirectory $work }
     $null = [IO.Directory]::CreateDirectory($backup)
     $keepBackup = $false
     try {
         if ($Action -ne 'Uninstall') {
             Get-AvpPackage $work $client
+            if ($Service) {
+                foreach ($file in $files) {
+                    Set-Acl -LiteralPath (Join-Path $client $file) -AclObject $fileSecurity
+                }
+            }
         }
 
         try {
@@ -155,6 +231,12 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
         }
 
         try {
+            if ($Service) {
+                $serviceRegistered = Test-Path -LiteralPath $serviceKey
+                if ($serviceRegistered -and (Get-ItemPropertyValue -LiteralPath $serviceKey -Name ImagePath) -ne $serviceCommand) {
+                    throw 'The AdaptiveVPN service belongs to another installation or Windows account.'
+                }
+            }
             if (Test-Path -LiteralPath $destination) {
                 $directory = Get-Item -LiteralPath $destination -Force
                 if (-not $directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -162,7 +244,11 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
                 }
             }
             if ($Action -ne 'Uninstall') {
-                $null = [IO.Directory]::CreateDirectory($destination)
+                if ($Service) {
+                    New-ProtectedAvpDirectory $destination
+                } else {
+                    $null = [IO.Directory]::CreateDirectory($destination)
+                }
             }
             $existingFiles = @()
             foreach ($file in $files) {
@@ -171,6 +257,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
                     if (-not (Test-Path -LiteralPath $current -PathType Leaf)) {
                         throw "Expected a file at $current."
                     }
+                    if ($Service) { Assert-ProtectedAvpPath $current $fileSecurity }
                     $existingFiles += $file
                 }
             }
@@ -183,17 +270,25 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
                     }
                 }
             }
-            if ($Action -ne 'Install' -and $existingFiles) {
-                foreach ($process in Get-Process -Name avp-admin, avp-client, avp-setup -ErrorAction SilentlyContinue) {
-                    if (-not $process.Path -or [IO.Path]::GetDirectoryName($process.Path) -eq $destination) {
-                        throw 'Close the AdaptiveVPN client and setup window before continuing.'
-                    }
-                }
-            }
-
             $savedFiles = @()
             $installedFiles = @()
+            $stoppedService = $false
+            $createdService = $false
+            $deletedService = $false
+            $startedService = $false
             try {
+                if ($Service -and $serviceRegistered -and $Action -ne 'Install') {
+                    $stoppedService = (Get-Service -Name AdaptiveVPN).Status -ne 'Stopped'
+                    Stop-AvpService
+                }
+                if ($Action -ne 'Install' -and $existingFiles) {
+                    foreach ($process in Get-Process -Name avp-admin, avp-client, avp-setup -ErrorAction SilentlyContinue) {
+                        if (-not $process.HasExited -and
+                            (-not $process.Path -or [IO.Path]::GetDirectoryName($process.Path) -eq $destination)) {
+                            throw 'Close the AdaptiveVPN client and setup window before continuing.'
+                        }
+                    }
+                }
                 if ($Action -ne 'Install') {
                     foreach ($file in $existingFiles) {
                         [IO.File]::Move((Join-Path $destination $file), (Join-Path $backup $file))
@@ -208,17 +303,36 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
                         [IO.File]::Move((Join-Path $client $file), (Join-Path $destination $file))
                         $installedFiles += $file
                     }
+                    if ($Service) {
+                        if (-not $serviceRegistered) {
+                            Register-AvpService
+                            $createdService = $true
+                        }
+                        if ((Get-Service -Name AdaptiveVPN).Status -ne 'Running') {
+                            $startedService = $true
+                            Start-Service -Name AdaptiveVPN
+                        }
+                    }
+                } elseif ($Service -and $serviceRegistered) {
+                    Remove-AvpService
+                    $deletedService = $true
                 }
                 Update-AvpPath
             } catch {
                 $operationError = $_
                 try {
+                    if ($startedService) {
+                        Stop-AvpService
+                    }
+                    if ($createdService) { Remove-AvpService }
                     foreach ($file in $installedFiles) {
                         [IO.File]::Delete((Join-Path $destination $file))
                     }
                     foreach ($file in $savedFiles) {
                         [IO.File]::Move((Join-Path $backup $file), (Join-Path $destination $file))
                     }
+                    if ($deletedService) { Register-AvpService }
+                    if ($stoppedService) { Start-Service -Name AdaptiveVPN }
                 } catch {
                     $keepBackup = $true
                     throw "AdaptiveVPN could not restore all files. The backup is at $backup. $($_.Exception.Message)"

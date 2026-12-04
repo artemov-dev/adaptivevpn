@@ -3,6 +3,7 @@ module adaptivevpn
 go 1.27.4
 
 require (
+	github.com/Microsoft/go-winio v0.6.2
 	github.com/quic-go/connect-ip-go v0.8.0
 	github.com/quic-go/quic-go v0.66.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e

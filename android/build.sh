@@ -45,7 +45,11 @@ jar cf "$work/classes.jar" -C "$work/classes" .
 )
 "$tools/zipalign" -f -p 4 "$work/app.apk" "$work/aligned.apk"
 if [[ -n ${AVP_ANDROID_KEYSTORE:-} ]]; then
-    "${tools}/apksigner" sign --v4-signing-enabled false --ks "$AVP_ANDROID_KEYSTORE" --out "$apk" "$work/aligned.apk"
+    signer=(--ks "$AVP_ANDROID_KEYSTORE")
+    if [[ -n ${AVP_ANDROID_KEYSTORE_PASSWORD_FILE:-} ]]; then
+        signer+=(--ks-pass "file:$AVP_ANDROID_KEYSTORE_PASSWORD_FILE")
+    fi
+    "$tools/apksigner" sign --v4-signing-enabled false "${signer[@]}" --out "$apk" "$work/aligned.apk"
 else
     keytool -genkeypair -keystore "$work/debug.p12" -storepass android -alias avp \
         -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=AdaptiveVPN Local Test'
