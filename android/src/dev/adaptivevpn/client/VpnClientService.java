@@ -14,6 +14,9 @@ import android.util.Log;
 import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -25,6 +28,7 @@ public final class VpnClientService extends VpnService {
     private static volatile String status = "VPN отключён";
     private ParcelFileDescriptor stopSignal;
     private ParcelFileDescriptor tunnel;
+    private volatile Set<String> localExcludedApps = Collections.emptySet();
     private boolean stopping;
 
     static {
@@ -49,6 +53,7 @@ public final class VpnClientService extends VpnService {
         if (busy) {
             return START_NOT_STICKY;
         }
+        localExcludedApps = AppExclusions.read(this);
         busy = true;
         status = "Получение политики и подключение…";
         NotificationManager notifications = getSystemService(NotificationManager.class);
@@ -175,15 +180,17 @@ public final class VpnClientService extends VpnService {
                     builder.addDnsServer(resolver).addRoute(resolver, 32);
                 }
             }
-            JSONArray excluded = settings.getJSONArray("excluded");
-            for (int i = 0; i < excluded.length(); i++) {
+            Set<String> excluded = new HashSet<>(localExcludedApps);
+            JSONArray serverExcluded = settings.getJSONArray("excluded");
+            for (int i = 0; i < serverExcluded.length(); i++) {
+                excluded.add(serverExcluded.getString(i));
+            }
+            excluded.remove(getPackageName());
+            for (String app : excluded) {
                 try {
-                    String app = excluded.getString(i);
-                    if (!getPackageName().equals(app)) {
-                        builder.addDisallowedApplication(app);
-                    }
+                    builder.addDisallowedApplication(app);
                 } catch (PackageManager.NameNotFoundException absent) {
-                    // This device need not have all apps from the owner's list.
+                    // This device need not have every app from the combined list.
                 }
             }
             // Keep the IPv4-only VPN established while Go replaces its QUIC session.

@@ -20,6 +20,8 @@ Windows устанавливает широкие маршруты через Wi
 
 На Android интерфейс `VpnService` получает IPv4-маршрут по умолчанию. Точные маршруты из списка `RU` исключаются через `excludeRoute`. Приложения из списка исключений используют системную сеть целиком. Транспортные сокеты AdaptiveVPN защищены через `VpnService.protect()`, чтобы соединение с сервером проходило вне туннеля. [Android VpnService.Builder](https://developer.android.com/reference/android/net/VpnService.Builder) · [Wintun](https://www.wintun.net/)
 
+При подключении Android сохраняет для сеанса выбор «Приложения без VPN» с этого телефона и объединяет его с исключениями VPS. При обновлении политики в активном сеансе клиент применяет новые серверные исключения с тем же локальным выбором. Чтобы применить новый выбор на телефоне, переподключите VPN.
+
 Windows и Android запрашивают версионируемую политику при подключении. Если API временно недоступен, клиент может использовать последнюю применённую версию. Ошибка аутентификации или невалидный ответ прерывают подключение. [API политики](PROTOCOL.md#политика-маршрутизации)
 
 ### Фоновая служба Windows
@@ -58,7 +60,7 @@ go build -o ./bin/ ./cmd/avp-admin ./cmd/avp-client ./cmd/avp-server
 mkdir -p bin
 (
   export GOOS=windows GOARCH=amd64
-  go build -ldflags="-X main.releaseImage=ghcr.io/artemov-dev/avp-server:0.1.9" -o ./bin/avp-admin.exe ./cmd/avp-admin
+  go build -ldflags="-X main.releaseImage=ghcr.io/artemov-dev/avp-server:0.1.10" -o ./bin/avp-admin.exe ./cmd/avp-admin
   go build -o ./bin/avp-client.exe ./cmd/avp-client
   go build -ldflags="-H=windowsgui" -o ./bin/avp-setup.exe ./cmd/avp-setup
 )

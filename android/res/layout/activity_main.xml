@@ -84,6 +84,14 @@
                 android:layout_marginTop="10dp"
                 android:text="@string/add_connection" />
 
+            <Button
+                android:id="@+id/app_exclusions"
+                style="@style/AdaptiveButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/app_exclusions" />
+
             <Space
                 android:layout_width="match_parent"
                 android:layout_height="16dp"
