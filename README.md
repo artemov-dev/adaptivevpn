@@ -2,19 +2,21 @@
 
 VPN для собственного VPS. Windows и Android могут направлять трафик к подсетям из списка RU напрямую. На Android администратор также может исключить из VPN отдельные приложения.
 
-[Выпуск v0.1.6 для Windows и Linux](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.6) · [Android Preview](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) · [Журнал изменений](CHANGELOG.md)
+[Выпуск v0.1.7 для Windows, Linux и Android](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.7) · [Скачать APK](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.7/AdaptiveVPN-Android-v0.1.7.apk) · [Журнал изменений](CHANGELOG.md)
 
 ## Быстрый старт в Windows
 
 ### Установка инструментов
 
-Выполните в обычном PowerShell. Если клиент уже установлен, используйте [команду переустановки](docs/CLIENTS.md#обновление-клиента-в-windows).
+Один раз откройте PowerShell от имени администратора под своей учётной записью и установите клиент со службой Windows.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.6/scripts/Install-AVPClient.ps1')))
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.7/scripts/Install-AVPClient.ps1'))) -Service
 ```
 
-[Переустановка клиента](docs/CLIENTS.md#обновление-клиента-в-windows) · [Удаление клиента](docs/CLIENTS.md#удаление-клиента-в-windows)
+Wintun входит в архив клиента на GitHub. Откройте новое обычное окно PowerShell для работы с `avp-admin` и `avp-client`. Служба запускается вместе с Windows и ждёт команды подключения.
+
+[Обновление и удаление службы](docs/CLIENTS.md#обновление-и-удаление-службы-windows) · [Установка клиента без службы](docs/CLIENTS.md#установка-в-windows)
 
 ### Параметры VPS
 
@@ -52,19 +54,27 @@ avp-admin invite create -name 'Домашний Android' -ttl 30m
 
 ### Подключение устройства
 
-**Windows.** Если у вас одноразовая ссылка, выполните команду в обычном PowerShell и вставьте ссылку.
+**Windows.** Если у вас одноразовая ссылка, выполните в обычном PowerShell и вставьте приглашение.
 
 ```powershell
 avp-client enroll
 ```
 
-Клиент выведет путь к `client.json`. В PowerShell от имени администратора под той же учётной записью запустите клиент со своим профилем. Пример использует профиль владельца.
+Первое приглашение сохраняет профиль для команды `avp-client connect`. Если у вас готовый профиль, укажите путь при первом подключении.
 
 ```powershell
-avp-client -config "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\client.json"
+avp-client connect -config "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\client.json"
 ```
 
-**Android.** В AdaptiveVPN нажмите «Ввести приглашение», вставьте ссылку и нажмите «Подключить». [Установка и подключение на Android](docs/CLIENTS.md#android)
+Управляйте фоновым подключением из обычного PowerShell. После закрытия окна VPN продолжит работать.
+
+| Действие | Команда |
+| --- | --- |
+| Подключить сохранённый профиль | `avp-client connect` |
+| Посмотреть состояние и последнюю ошибку | `avp-client status` |
+| Отключить VPN | `avp-client disconnect` |
+
+**Android.** Скопируйте приглашение и нажмите «Вставить ссылку», «Зарегистрировать», затем «Подключить». [Установка и подключение на Android](docs/CLIENTS.md#android)
 
 ### Отзыв доступа устройства
 
@@ -83,7 +93,7 @@ avp-admin policy list-apps
 avp-admin policy add-app com.example.app
 ```
 
-Подставьте имя пакета Android вместо `com.example.app`. Для `list-apps` [обновите сервер до v0.1.6](docs/DEPLOYMENT.md#обслуживание-и-обновление). В v0.1.5 используйте `avp-admin policy show avp-vps`. [Управление правилами](docs/DEPLOYMENT.md#политика-маршрутизации-на-vps)
+Подставьте имя пакета Android вместо `com.example.app`. Для `list-apps` нужен сервер v0.1.6 или новее. [Управление правилами](docs/DEPLOYMENT.md#политика-маршрутизации-на-vps)
 
 ## Быстрый старт в Linux
 
@@ -100,7 +110,7 @@ avp-admin policy add-app com.example.app
         *) printf '%s\n' 'AdaptiveVPN supports Linux AMD64 and ARM64' >&2; exit 1 ;;
     esac
 
-    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.6
+    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.7
     archive="avp-linux-$arch.tar.gz"
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT
@@ -180,7 +190,7 @@ avp-admin policy list-apps
 avp-admin policy add-app com.example.app
 ```
 
-Подставьте имя пакета Android вместо `com.example.app`. Для `list-apps` [обновите сервер до v0.1.6](docs/DEPLOYMENT.md#обслуживание-и-обновление). В v0.1.5 используйте `avp-admin policy show avp-vps`. [Управление правилами](docs/DEPLOYMENT.md#политика-маршрутизации-на-vps)
+Подставьте имя пакета Android вместо `com.example.app`. Для `list-apps` нужен сервер v0.1.6 или новее. [Управление правилами](docs/DEPLOYMENT.md#политика-маршрутизации-на-vps)
 
 ## Справка
 

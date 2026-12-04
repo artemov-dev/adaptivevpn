@@ -45,32 +45,32 @@ sudo "$HOME/.local/bin/avp-client" -config "${XDG_CONFIG_HOME:-$HOME/.config}/ad
 Откройте обычный PowerShell. Вставьте команду и нажмите `Enter`. Команда работает без входа в GitHub, WSL и прав администратора.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.6/scripts/Install-AVPClient.ps1')))
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.7/scripts/Install-AVPClient.ps1')))
 ```
 
-Скрипт скачивает выпуск v0.1.6 для Windows x64 или ARM64 и Wintun, сверяет SHA-256 и распаковывает комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. После сообщения `AdaptiveVPN is ready` команды `avp-admin`, `avp-client` и `avp-setup` доступны из любой папки в текущем и новых окнах PowerShell. Если другое окно PowerShell было открыто до установки, откройте его заново. [Код скрипта установки](https://github.com/artemov-dev/adaptivevpn/blob/v0.1.6/scripts/Install-AVPClient.ps1)
+Скрипт скачивает архив выпуска v0.1.7 для Windows x64 или ARM64 с GitHub, сверяет SHA-256 и распаковывает комплект в `$env:LOCALAPPDATA\AdaptiveVPN\WindowsClient`. Wintun и его лицензия входят в этот архив. После сообщения `AdaptiveVPN is ready` команды `avp-admin`, `avp-client` и `avp-setup` доступны из любой папки в текущем и новых окнах PowerShell. Если другое окно PowerShell было открыто до установки, откройте его заново. [Код скрипта установки](https://github.com/artemov-dev/adaptivevpn/blob/v0.1.7/scripts/Install-AVPClient.ps1)
 
-Для ручной установки распакуйте Windows-архив и скопируйте `wintun.dll` из `wintun\bin\amd64` для Windows x64 или `wintun\bin\arm64` для Windows ARM64 рядом с `avp-client.exe`. Добавьте папку распаковки в пользовательскую переменную `Path` через «Изменение переменных среды для этой учётной записи» и откройте новое окно PowerShell. [Выпуск v0.1.6](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.6) · [Официальный архив Wintun](https://www.wintun.net/)
+Для ручной установки распакуйте весь Windows-архив для вашей архитектуры. Добавьте папку распаковки в пользовательскую переменную `Path` через «Изменение переменных среды для этой учётной записи» и откройте новое окно PowerShell. [Выпуск v0.1.7](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.7)
 
 ### Обновление клиента в Windows
 
 Остановите VPN через `Ctrl+C` и закройте мастер настройки, если он открыт. Запустите установщик с параметром `-Action Reinstall` в обычном PowerShell.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.6/scripts/Install-AVPClient.ps1'))) -Action Reinstall
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.7/scripts/Install-AVPClient.ps1'))) -Action Reinstall
 ```
 
-Скрипт проверит скачанные архивы, затем заменит файлы программы в стандартной папке клиента. Используйте тот же `client.json` после переустановки. В `avp-admin` v0.1.6 команда `invite enable` работает с сервером v0.1.4 или новее. [Включение регистрации](DEPLOYMENT.md#включение-регистрации-через-avp-admin)
+Скрипт проверит скачанные архивы, затем заменит файлы программы в стандартной папке клиента. Используйте тот же `client.json` после переустановки. Команда `avp-admin invite enable` работает с сервером v0.1.4 или новее. [Включение регистрации](DEPLOYMENT.md#включение-регистрации-через-avp-admin)
 
 ### Удаление клиента в Windows
 
 Остановите VPN через `Ctrl+C` и закройте мастер настройки. Запустите тот же скрипт с параметром `-Action Uninstall` в обычном PowerShell.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.6/scripts/Install-AVPClient.ps1'))) -Action Uninstall
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.7/scripts/Install-AVPClient.ps1'))) -Action Uninstall
 ```
 
-Скрипт удалит четыре файла программы из папки установки и её запись из пользовательского `Path`. Профили и ключи останутся доступны для переустановки. [Удаление сервера с VPS](DEPLOYMENT.md#удаление-сервера)
+Скрипт удалит файлы программы из папки установки и её запись из пользовательского `Path`. Профили и ключи останутся доступны для переустановки. [Удаление сервера с VPS](DEPLOYMENT.md#удаление-сервера)
 
 ### Подключение в Windows
 
@@ -103,12 +103,54 @@ explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\Profiles"
 
 В терминале появятся назначенный IPv4 и версия политики. Для отключения нажмите `Ctrl+C`.
 
+### Служба Windows
+
+Для установки службы v0.1.7 откройте PowerShell от имени администратора под той учётной записью, с которой будете управлять VPN. Выполните команду.
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.7/scripts/Install-AVPClient.ps1'))) -Service
+```
+
+Установщик размещает службу и инструменты в `Program Files\AdaptiveVPN`. Доступ к управлению получает учётная запись, которая выполнила установку. Служба готова принимать команды после загрузки Windows. Подключение запускается вручную.
+
+Откройте новое окно обычного PowerShell. При первом подключении укажите путь к своему профилю.
+
+```powershell
+avp-client connect -config "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\client.json"
+```
+
+При успешном подключении клиент запоминает путь к профилю. Первый импорт через `avp-client enroll` также выбирает профиль, если выбор ещё не задан. После этого достаточно трёх команд.
+
+```powershell
+avp-client connect
+avp-client status
+avp-client disconnect
+```
+
+Команда `connect` ждёт первого результата запуска, `status` показывает состояние и последнюю ошибку, а `disconnect` ждёт завершения сетевого процесса и восстановления настроек. При закрытии PowerShell соединение продолжает работать. Для диагностики в терминале используйте запуск с `-config` из предыдущего раздела.
+
+#### Обновление и удаление службы Windows
+
+Выполните нужную команду из PowerShell от имени администратора под той же учётной записью. Для обновления используйте `Reinstall`.
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.7/scripts/Install-AVPClient.ps1'))) -Service -Action Reinstall
+```
+
+Для удаления службы и её файлов используйте `Uninstall`.
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/artemov-dev/adaptivevpn/v0.1.7/scripts/Install-AVPClient.ps1'))) -Service -Action Uninstall
+```
+
+Установщик останавливает службу и сохраняет профили. После обновления подключите сохранённый профиль командой `avp-client connect` в обычном PowerShell.
+
 ## Android
 
-Скачайте [тестовый APK v0.1.4](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.4) для Android 13 или новее. Установите APK и откройте AdaptiveVPN. Для установки поверх другой сборки ключи подписи должны совпадать. Если потребуется переустановка, используйте исходный архив профиля или запросите новое приглашение.
+Скачайте [APK v0.1.7](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.7/AdaptiveVPN-Android-v0.1.7.apk) для Android 13 или новее. Установите APK и откройте AdaptiveVPN. Для перехода с тестового APK v0.1.4 потребуется отдельная установка приложения из-за смены подписи. Перед переустановкой сохраните исходный ZIP профиля или запросите новое приглашение.
 
 - **Готовый профиль.** Поместите `client.json`, сертификаты и ключ в ZIP без вложенных каталогов. Передайте архив на устройство и выберите его через «Импортировать профиль».
-- **Одноразовое приглашение.** Вставьте ссылку через «Ввести приглашение» либо откройте её в AdaptiveVPN. Через «Открыть QR-код» можно отсканировать код или выбрать сохранённый PNG. Подтвердите регистрацию.
+- **Одноразовое приглашение.** Скопируйте ссылку, нажмите «Вставить ссылку» и подтвердите регистрацию. Приглашение также можно открыть в AdaptiveVPN, отсканировать через «Открыть QR-код» или выбрать сохранённый PNG. Дождитесь сообщения об успешной регистрации и нажмите «Подключить».
 
 Нажмите «Подключить» и разрешите создание VPN в системном диалоге Android. Приложение покажет версию применённых правил и отметит, если использован кэш. После импорта ZIP храните в закрытом каталоге или удалите, поскольку архив содержит закрытый ключ.
 
@@ -118,7 +160,7 @@ explorer.exe "$env:LOCALAPPDATA\AdaptiveVPN\Profiles"
 - При активном VPN внешний IPv4 для трафика через туннель должен совпадать с адресом VPS. Адреса из списка `RU` идут напрямую на Windows и Android. На Android системную сеть также используют приложения, исключённые администратором.
 - Если импорт приглашения прервался из-за сети, повторите его на том же устройстве до истечения ссылки. После регистрации используйте сохранённый профиль. Для другого устройства понадобится отдельное приглашение.
 
-В Windows дождитесь сообщения `AdaptiveVPN tunnel active` и выполните `curl.exe -4 https://api.ipify.org` из другого окна PowerShell. После отключения через `Ctrl+C` проверьте прямой выход в сеть. [Проверка внешнего IPv4](https://www.ipify.org/)
+В режиме службы Windows дождитесь состояния `connected` в `avp-client status` и выполните `curl.exe -4 https://api.ipify.org`. Затем выполните `avp-client disconnect` и проверьте прямой выход в сеть. При запуске клиента в терминале состояние туннеля отображается в его выводе, а для отключения используется `Ctrl+C`. [Проверка внешнего IPv4](https://www.ipify.org/)
 
 ## Обновление правил в Windows и Android
 

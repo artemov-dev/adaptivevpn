@@ -75,6 +75,8 @@ jobs:
           CGO_ENABLED: '0'
           GOOS: windows
         run: |
+          driver=third_party/wintun/wintun-0.14.1.zip
+          printf '%s  %s\n' 07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51 "$driver" | sha256sum --check
           for arch in amd64 arm64; do
             export GOARCH="$arch"
             bundle="$RUNNER_TEMP/avp-windows-$arch"
@@ -82,7 +84,9 @@ jobs:
             go build -trimpath -ldflags "-X main.releaseImage=$AVP_RELEASE_IMAGE" -o "$bundle/avp-admin.exe" ./cmd/avp-admin
             go build -trimpath -o "$bundle/avp-client.exe" ./cmd/avp-client
             go build -trimpath -ldflags "-H=windowsgui" -o "$bundle/avp-setup.exe" ./cmd/avp-setup
-            zip -q -j "dist/avp-windows-$arch.zip" "$bundle/avp-admin.exe" "$bundle/avp-client.exe" "$bundle/avp-setup.exe"
+            unzip -p "$driver" "wintun/bin/$arch/wintun.dll" > "$bundle/wintun.dll"
+            unzip -p "$driver" wintun/LICENSE.txt > "$bundle/Wintun-LICENSE.txt"
+            zip -q -j "dist/avp-windows-$arch.zip" "$bundle/"*.exe "$bundle/wintun.dll" "$bundle/Wintun-LICENSE.txt"
           done
       - name: Upload Windows bundles
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
