@@ -1,6 +1,7 @@
 package main
 
 /*
+#cgo LDFLAGS: -landroid
 #include <stdlib.h>
 #include "bridge_android.h"
 */
@@ -32,6 +33,8 @@ import (
 )
 
 func main() {}
+
+const cachedPolicyTimeout = 750 * time.Millisecond
 
 func init() {
 	// The transport's packet parser can log addresses through this logger.
@@ -97,56 +100,41 @@ func run(callbacks *C.struct_avp_callbacks, profilePath, cachePath string, stopF
 		return fmt.Errorf("invalid client profile: %w", err)
 	}
 	return reconnect.RunPersistent(ctx, func(ctx context.Context, ready func()) error {
-		network, err := waitForNetwork(ctx, callbacks)
-		if err != nil {
-			return err
+		network := C.avp_await_network(callbacks)
+		if network < 0 {
+			return errors.New("could not read the Android network state")
+		}
+		if network == 0 {
+			return context.Canceled
 		}
 		attempt, stop := reconnect.WatchNetwork(ctx, func() bool { return C.avp_network(callbacks) != network })
 		defer stop()
-		err = runAttempt(attempt, callbacks, network, profile, cachePath, ready)
-		if errors.Is(context.Cause(attempt), reconnect.ErrNetworkChanged) && (err == nil || errors.Is(err, context.Canceled)) {
+		err := runAttempt(attempt, callbacks, network, profile, cachePath, ready)
+		if (err == nil || errors.Is(err, context.Canceled) || connectip.IsTemporary(err)) &&
+			(errors.Is(context.Cause(attempt), reconnect.ErrNetworkChanged) || C.avp_network(callbacks) != network) {
 			return reconnect.ErrNetworkChanged
 		}
 		return err
 	}, func(time.Duration) { C.avp_reconnecting(callbacks) })
 }
 
-func waitForNetwork(ctx context.Context, callbacks *C.struct_avp_callbacks) (C.jlong, error) {
-	if network := C.avp_network(callbacks); network > 0 {
-		return network, nil
-	}
-	C.avp_reconnecting(callbacks)
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return 0, ctx.Err()
-		case <-ticker.C:
-			if network := C.avp_network(callbacks); network > 0 {
-				return network, nil
-			}
-		}
-	}
-}
-
 func runAttempt(ctx context.Context, callbacks *C.struct_avp_callbacks, network C.jlong, profile config.Client, cachePath string, ready func()) error {
-	candidate, cached, err := fetchPolicy(ctx, callbacks, network, profile, cachePath)
-	if err != nil {
-		return fmt.Errorf("load routing policy: %w", err)
+	lookup := func(ctx context.Context, host string) ([]netip.Addr, error) {
+		return lookupOnNetwork(ctx, network, host)
 	}
 	socket, err := protectedSocket(ctx, callbacks, network)
 	if err != nil {
 		return err
 	}
 	defer socket.Close()
-	session, err := connectip.Dial(ctx, profile, socket)
+	session, err := connectip.DialWithLookup(ctx, profile, socket, lookup)
 	if err != nil {
 		return err
 	}
 	defer session.Close()
-	if err := ctx.Err(); err != nil {
-		return err
+	candidate, cached, err := session.InitialPolicy(ctx, cachePath, cachedPolicyTimeout)
+	if err != nil {
+		return fmt.Errorf("load routing policy: %w", err)
 	}
 
 	initial, _, err := establish(callbacks, network, profile, session.Address.Addr(), candidate)
@@ -235,13 +223,35 @@ func establish(callbacks *C.struct_avp_callbacks, network C.jlong, profile confi
 	return file, true, err
 }
 
-func fetchPolicy(ctx context.Context, callbacks *C.struct_avp_callbacks, network C.jlong, profile config.Client, cachePath string) (policy.Document, bool, error) {
-	socket, err := protectedSocket(ctx, callbacks, network)
-	if err != nil {
-		return policy.Document{}, false, err
+func lookupOnNetwork(ctx context.Context, network C.jlong, host string) ([]netip.Addr, error) {
+	if address, err := netip.ParseAddr(host); err == nil {
+		return []netip.Addr{address}, nil
 	}
-	defer socket.Close()
-	return connectip.CheckPolicy(ctx, profile, cachePath, socket)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Android's blocking resolver owns its timeout. A network change can end
+	// the Go attempt while that DNS query is still finishing in the system.
+	result := make(chan netip.Addr, 1)
+	go func() {
+		name := C.CString(host)
+		defer C.free(unsafe.Pointer(name))
+		var address [4]byte
+		if C.avp_resolve_ipv4(C.uint64_t(network), name, (*C.uchar)(&address[0])) != 0 {
+			result <- netip.Addr{}
+			return
+		}
+		result <- netip.AddrFrom4(address)
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case address := <-result:
+		if !address.IsValid() {
+			return nil, errors.New("Android could not resolve the VPN server on the selected network")
+		}
+		return []netip.Addr{address}, nil
+	}
 }
 
 func protectedSocket(ctx context.Context, callbacks *C.struct_avp_callbacks, network C.jlong) (net.PacketConn, error) {

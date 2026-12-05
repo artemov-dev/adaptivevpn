@@ -53,7 +53,7 @@ func checkPolicy(ctx context.Context, profile config.Client, cachePath string, s
 	}
 	if socket != nil {
 		transport.Dial = func(ctx context.Context, _ string, tlsConfig *tls.Config, quicConfig *quic.Config) (*quic.Conn, error) {
-			remote, err := resolveEndpoint(ctx, profile.Endpoint, true)
+			remote, err := resolveEndpoint(ctx, profile.Endpoint, true, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -80,7 +80,7 @@ func checkPolicy(ctx context.Context, profile config.Client, cachePath string, s
 		if errors.As(err, &requestErr) {
 			cause = requestErr.Err
 		}
-		if errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, io.EOF) ||
+		if IsTemporary(cause) || errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, io.EOF) ||
 			errors.As(cause, &networkErr) {
 			return fallback(err)
 		}

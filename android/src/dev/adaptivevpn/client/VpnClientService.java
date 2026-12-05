@@ -19,7 +19,9 @@ import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -32,6 +34,7 @@ public final class VpnClientService extends VpnService {
     private static volatile String status = "VPN отключён";
     private ParcelFileDescriptor stopSignal;
     private ParcelFileDescriptor tunnel;
+    private Network tunnelNetwork;
     private ConnectivityManager.NetworkCallback networkCallback;
     private volatile long activeNetworkHandle;
     private volatile Set<String> localExcludedApps = Collections.emptySet();
@@ -97,6 +100,7 @@ public final class VpnClientService extends VpnService {
             stopping = true;
             status = "Отключение…";
             closeStopSignal();
+            notifyAll();
         } else {
             stopSelf();
         }
@@ -128,6 +132,7 @@ public final class VpnClientService extends VpnService {
             }
             tunnel = null;
         }
+        tunnelNetwork = null;
     }
 
     private void closeStopSignal() {
@@ -153,42 +158,104 @@ public final class VpnClientService extends VpnService {
         super.onDestroy();
     }
 
+    private static final class UnderlyingNetwork {
+        NetworkCapabilities capabilities;
+        boolean blocked = true;
+
+        int priority() {
+            if (blocked || capabilities == null
+                    || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+                    || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) {
+                return -1;
+            }
+            // Keep the current network if Android cannot validate either path.
+            if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                return 0;
+            }
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                return 3;
+            }
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                return 2;
+            }
+            return 1;
+        }
+    }
+
     private void watchUnderlyingNetwork() {
         ConnectivityManager manager = getSystemService(ConnectivityManager.class);
         ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
-            private Network current;
+            private final Map<Network, UnderlyingNetwork> networks = new HashMap<>();
 
             @Override public void onAvailable(Network network) {
-                current = network;
-                activeNetworkHandle = 0;
+                networks.put(network, new UnderlyingNetwork());
+            }
+
+            @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+                UnderlyingNetwork candidate = networks.get(network);
+                if (candidate != null) {
+                    candidate.capabilities = capabilities;
+                    selectNetwork(this, networks);
+                }
             }
 
             @Override public void onBlockedStatusChanged(Network network, boolean blocked) {
-                if (network.equals(current)) {
-                    activeNetworkHandle = blocked ? 0 : network.getNetworkHandle();
+                UnderlyingNetwork candidate = networks.get(network);
+                if (candidate != null) {
+                    candidate.blocked = blocked;
+                    selectNetwork(this, networks);
                 }
             }
 
             @Override public void onLost(Network network) {
-                if (network.equals(current)) {
-                    current = null;
-                    activeNetworkHandle = 0;
-                }
+                networks.remove(network);
+                selectNetwork(this, networks);
             }
         };
         NetworkRequest request = new NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .build();
-        manager.registerBestMatchingNetworkCallback(request, callback, new Handler(Looper.getMainLooper()));
+        manager.registerNetworkCallback(request, callback, new Handler(Looper.getMainLooper()));
         networkCallback = callback;
     }
 
-    private void stopWatchingNetwork() {
+    private synchronized void selectNetwork(ConnectivityManager.NetworkCallback callback,
+            Map<Network, UnderlyingNetwork> networks) {
+        if (callback != networkCallback || stopping) {
+            return;
+        }
+        int bestPriority = -1;
+        Network best = null;
+        for (Map.Entry<Network, UnderlyingNetwork> entry : networks.entrySet()) {
+            int priority = entry.getValue().priority();
+            if (priority >= 0 && (priority > bestPriority
+                    || (priority == bestPriority && entry.getKey().getNetworkHandle() == activeNetworkHandle))) {
+                bestPriority = priority;
+                best = entry.getKey();
+            }
+        }
+        long bestHandle = best == null ? 0 : best.getNetworkHandle();
+        if (bestHandle != activeNetworkHandle) {
+            Log.d(TAG, "Underlying network changed to " + best);
+            activeNetworkHandle = bestHandle;
+            notifyAll();
+        }
+
+        if (tunnelNetwork != null) {
+            UnderlyingNetwork current = networks.get(tunnelNetwork);
+            if ((current == null || current.priority() < 0) && setUnderlyingNetworks(new Network[0])) {
+                tunnelNetwork = null;
+            }
+        }
+    }
+
+    private synchronized void stopWatchingNetwork() {
         if (networkCallback != null) {
             getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);
             networkCallback = null;
             activeNetworkHandle = 0;
+            notifyAll();
         }
     }
 
@@ -213,6 +280,21 @@ public final class VpnClientService extends VpnService {
         return activeNetworkHandle;
     }
 
+    private synchronized long awaitNetwork() {
+        if (networkCallback != null && !stopping && activeNetworkHandle == 0) {
+            reconnecting();
+        }
+        while (networkCallback != null && !stopping && activeNetworkHandle == 0) {
+            try {
+                wait();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return 0;
+            }
+        }
+        return stopping ? 0 : activeNetworkHandle;
+    }
+
     private synchronized int establishTunnel(String encoded, long network) {
         if (stopping) {
             return -1;
@@ -222,13 +304,14 @@ public final class VpnClientService extends VpnService {
         }
         try {
             JSONObject settings = new JSONObject(encoded);
+            Network underlying = Network.fromNetworkHandle(network);
             Builder builder = new Builder()
                     .setSession("AdaptiveVPN")
-                    .setUnderlyingNetworks(new Network[]{Network.fromNetworkHandle(network)})
+                    .setUnderlyingNetworks(new Network[]{underlying})
                     .setMtu(settings.getInt("mtu"))
                     .addAddress(settings.getString("address"), 32)
                     .addRoute("0.0.0.0", 0);
-            // The service needs the physical default network for DNS and recovery.
+            // The client must be able to reach the server outside its own tunnel.
             builder.addDisallowedApplication(getPackageName());
             JSONArray direct = settings.getJSONArray("direct");
             for (int i = 0; i < direct.length(); i++) {
@@ -263,6 +346,7 @@ public final class VpnClientService extends VpnService {
             }
             closeTunnel();
             tunnel = descriptor;
+            tunnelNetwork = underlying;
             try {
                 return descriptor.dup().detachFd();
             } catch (IOException error) {
