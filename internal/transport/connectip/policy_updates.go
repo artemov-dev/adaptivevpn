@@ -4,17 +4,44 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"time"
 
 	"adaptivevpn/internal/policy"
 )
 
-const policyInterval = 5 * time.Minute
+const policyInterval = 6 * time.Hour
 
 var errPolicyUnauthorized = errors.New("policy server returned HTTP 403")
 
 type ApplyPolicy func(ctx context.Context, current, next policy.Document, save func() error) error
+
+// InitialPolicy checks the routing rules on the authenticated tunnel connection.
+// A valid cache permits a shorter startup deadline and fallback on transient failures.
+func (s *Session) InitialPolicy(ctx context.Context, cachePath string, cachedTimeout time.Duration) (policy.Document, bool, error) {
+	cached, cacheErr := policy.Read(cachePath)
+	request := ctx
+	if cacheErr == nil {
+		var cancel context.CancelFunc
+		request, cancel = context.WithTimeout(ctx, cachedTimeout)
+		defer cancel()
+	}
+	next, err := s.fetchPolicy(request)
+	if ctx.Err() != nil {
+		return policy.Document{}, false, ctx.Err()
+	}
+	if cacheErr == nil {
+		if IsTemporary(err) && s.quic.Context().Err() == nil {
+			return cached, true, nil
+		}
+		if err == nil {
+			err = validatePolicyAdvance(cached, next)
+		}
+	}
+	return next, false, err
+}
 
 // WatchPolicy checks the server on the existing authenticated HTTP/3 connection.
 // apply must restore the previous network settings if it or save fails.
@@ -41,30 +68,50 @@ func (s *Session) fetchPolicy(ctx context.Context) (policy.Document, error) {
 	}
 	response, err := s.http.RoundTrip(req)
 	if err != nil {
+		if requestCtx.Err() != nil {
+			return policy.Document{}, requestCtx.Err()
+		}
+		var networkErr net.Error
+		if errors.Is(err, io.EOF) || errors.As(err, &networkErr) {
+			err = temporary(err)
+		}
 		return policy.Document{}, err
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusOK:
-		return policy.Decode(response.Body)
+		doc, err := policy.Decode(response.Body)
+		if err != nil && requestCtx.Err() != nil {
+			return policy.Document{}, requestCtx.Err()
+		}
+		return doc, err
 	case http.StatusForbidden:
 		return policy.Document{}, errPolicyUnauthorized
 	default:
-		return policy.Document{}, fmt.Errorf("policy server returned HTTP %d", response.StatusCode)
+		err := fmt.Errorf("policy server returned HTTP %d", response.StatusCode)
+		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
+			err = temporary(err)
+		}
+		return policy.Document{}, err
 	}
 }
 
 func watchPolicy(ctx context.Context, interval time.Duration, current policy.Document, cached bool, cachePath string,
 	fetch func(context.Context) (policy.Document, error), apply ApplyPolicy, report func(policy.Document, error)) error {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	delay := interval
+	if cached {
+		delay = 0
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
 	var previousError string
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
+		case <-timer.C:
 		}
+		timer.Reset(interval)
 		next, err := fetch(ctx)
 		if err == nil {
 			err = validatePolicyAdvance(current, next)

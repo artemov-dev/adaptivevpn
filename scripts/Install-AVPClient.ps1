@@ -204,7 +204,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
             [IO.File]::Copy((Join-Path $localDirectory $package), $avpZip)
         } else {
             $api = 'https://api.github.com/repos/artemov-dev/adaptivevpn'
-            $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.11" -UseBasicParsing
+            $release = Invoke-RestMethod -Uri "$api/releases/tags/v0.1.12" -UseBasicParsing
             $asset = $release.assets | Where-Object { $_.name -eq $package }
             if (-not $asset -or $asset.digest -notmatch '^sha256:[0-9a-f]{64}$') {
                 throw "GitHub did not provide $package with its SHA-256 digest."

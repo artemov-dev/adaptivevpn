@@ -20,14 +20,21 @@ import (
 	"github.com/yosida95/uritemplate/v3"
 )
 
+type EndpointLookup func(context.Context, string) ([]netip.Addr, error)
+
 func Dial(ctx context.Context, profile config.Client, socket net.PacketConn) (*Session, error) {
+	return DialWithLookup(ctx, profile, socket, nil)
+}
+
+// DialWithLookup allows the endpoint DNS query to use the same network as socket.
+func DialWithLookup(ctx context.Context, profile config.Client, socket net.PacketConn, lookup EndpointLookup) (*Session, error) {
 	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	endpoint, err := uritemplate.New(profile.Endpoint.String())
 	if err != nil {
 		return nil, errors.New("invalid CONNECT-IP endpoint")
 	}
-	remote, err := resolveEndpoint(setup, profile.Endpoint, socket != nil)
+	remote, err := resolveEndpoint(setup, profile.Endpoint, socket != nil, lookup)
 	if err != nil {
 		return nil, err
 	}
@@ -102,13 +109,19 @@ func Dial(ctx context.Context, profile config.Client, socket net.PacketConn) (*S
 	return session, nil
 }
 
-func resolveEndpoint(ctx context.Context, endpoint *url.URL, ipv4Only bool) (netip.AddrPort, error) {
+func resolveEndpoint(ctx context.Context, endpoint *url.URL, ipv4Only bool, lookup EndpointLookup) (netip.AddrPort, error) {
 	port := endpoint.Port()
 	if port == "" {
 		port = "443"
 	}
 	// Resolve before opening a QUIC socket so DNS uses the setup deadline too.
-	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", endpoint.Hostname())
+	var addresses []netip.Addr
+	var err error
+	if lookup == nil {
+		addresses, err = net.DefaultResolver.LookupNetIP(ctx, "ip", endpoint.Hostname())
+	} else {
+		addresses, err = lookup(ctx, endpoint.Hostname())
+	}
 	if err != nil || len(addresses) == 0 {
 		if ctx.Err() != nil {
 			return netip.AddrPort{}, ctx.Err()

@@ -1,4 +1,7 @@
+#include <android/multinetwork.h>
+#include <netinet/in.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include "_cgo_export.h"
 
@@ -55,6 +58,17 @@ int avp_protect(struct avp_callbacks *callbacks, int fd, jlong network) {
     return finish_call(callbacks, env, attached) ? result : 0;
 }
 
+int avp_resolve_ipv4(uint64_t network, const char *host, unsigned char *address) {
+    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_DGRAM };
+    struct addrinfo *result = NULL;
+    int status = android_getaddrinfofornetwork(network, host, NULL, &hints, &result);
+    if (status != 0) return status;
+    const struct sockaddr_in *ipv4 = (const struct sockaddr_in *)result->ai_addr;
+    memcpy(address, &ipv4->sin_addr, sizeof(ipv4->sin_addr));
+    freeaddrinfo(result);
+    return 0;
+}
+
 int avp_establish(struct avp_callbacks *callbacks, const char *settings, jlong network) {
     int attached;
     JNIEnv *env = get_env(callbacks, &attached);
@@ -76,12 +90,20 @@ int avp_connected(struct avp_callbacks *callbacks, jlong revision, int cached) {
     return finish_call(callbacks, env, attached);
 }
 
-jlong avp_network(struct avp_callbacks *callbacks) {
+static jlong get_network(struct avp_callbacks *callbacks, jmethodID method) {
     int attached;
     JNIEnv *env = get_env(callbacks, &attached);
     if (!env) return -1;
-    jlong network = (*env)->CallLongMethod(env, callbacks->service, callbacks->network);
+    jlong network = (*env)->CallLongMethod(env, callbacks->service, method);
     return finish_call(callbacks, env, attached) ? network : -1;
+}
+
+jlong avp_network(struct avp_callbacks *callbacks) {
+    return get_network(callbacks, callbacks->network);
+}
+
+jlong avp_await_network(struct avp_callbacks *callbacks) {
+    return get_network(callbacks, callbacks->await_network);
 }
 
 void avp_reconnecting(struct avp_callbacks *callbacks) {
@@ -124,6 +146,9 @@ Java_dev_adaptivevpn_client_VpnClientService_runNative(
         callbacks.network = (*env)->GetMethodID(env, type, "networkHandle", "()J");
     }
     if (callbacks.network) {
+        callbacks.await_network = (*env)->GetMethodID(env, type, "awaitNetwork", "()J");
+    }
+    if (callbacks.await_network) {
         callbacks.reconnecting = (*env)->GetMethodID(env, type, "reconnecting", "()V");
     }
     if (callbacks.reconnecting) {

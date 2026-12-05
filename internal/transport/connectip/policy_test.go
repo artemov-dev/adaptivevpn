@@ -119,7 +119,15 @@ func TestPolicyOverExistingTransport(t *testing.T) {
 			t.Fatalf("unexpected sync: revision %d, cached %v, %v", got.Revision, cached, err)
 		}
 	}
+	checkInitial := func(wantCached bool) {
+		t.Helper()
+		got, cached, err := session.InitialPolicy(ctx, cache, time.Second)
+		if err != nil || cached != wantCached || got.Revision != doc.Revision || !got.SameRules(doc) {
+			t.Fatalf("unexpected initial policy: revision %d, cached %v, %v", got.Revision, cached, err)
+		}
+	}
 	publish()
+	checkInitial(false)
 	checkSync(false)
 	doc.Revision++
 	doc.ExcludedApps = []string{"dev.adaptivevpn.routing.excluded"}
@@ -134,6 +142,9 @@ func TestPolicyOverExistingTransport(t *testing.T) {
 	}
 	if _, _, err := connectip.RefreshPolicy(ctx, client, cache); err == nil {
 		t.Fatal("an older policy replaced the cache")
+	}
+	if _, _, err := session.InitialPolicy(ctx, cache, time.Second); err == nil {
+		t.Fatal("an older policy was accepted on the tunnel connection")
 	}
 	publish()
 
@@ -152,6 +163,7 @@ func TestPolicyOverExistingTransport(t *testing.T) {
 	if err := os.Remove(serverPath); err != nil {
 		t.Fatal(err)
 	}
+	checkInitial(true)
 	checkSync(true)
 	exchange()
 }
