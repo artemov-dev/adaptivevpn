@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"sync"
 	"time"
 
 	"adaptivevpn/internal/config"
@@ -82,15 +81,10 @@ func ServeWithEnrollment(ctx context.Context, socket net.PacketConn, profile con
 type serverHandler struct {
 	endpoint   *uritemplate.Template
 	devices    map[[sha256.Size]byte]netip.Addr
-	active     sync.Map
+	sessions   sessionRegistry
 	forward    func(context.Context, *Session)
 	policyPath string
 	enrollment Enrollment
-}
-
-type sessionLease struct {
-	managed bool
-	cancel  context.CancelFunc
 }
 
 const deviceCheckInterval = 500 * time.Millisecond
@@ -103,25 +97,15 @@ func (s *serverHandler) watchDevices(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			var active map[[sha256.Size]byte]context.CancelFunc
-			s.active.Range(func(key, value any) bool {
-				lease := value.(sessionLease)
-				if lease.managed {
-					if active == nil {
-						active = make(map[[sha256.Size]byte]context.CancelFunc)
-					}
-					active[key.([sha256.Size]byte)] = lease.cancel
-				}
-				return true
-			})
-			if active == nil {
+			leases := s.sessions.managed()
+			if len(leases) == 0 {
 				continue
 			}
 			// Read after collecting the leases so a new grant cannot be checked against an older snapshot.
 			addresses, err := s.enrollment.AuthorizedDevices()
-			for id, cancel := range active {
+			for lease, id := range leases {
 				if _, ok := addresses[id]; err != nil || !ok {
-					cancel()
+					lease.cancel()
 				}
 			}
 		}
@@ -168,12 +152,16 @@ func (s *serverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if path == policy.Path {
+		w.Header().Set("Cache-Control", "private, no-store")
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
+			w.Header().Set("Allow", "GET, HEAD")
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		w.Header().Set("Cache-Control", "private, no-store")
 		doc, err := policy.Read(s.policyPath)
 		if err != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -195,14 +183,16 @@ func (s *serverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	if _, active := s.active.LoadOrStore(fingerprint, sessionLease{managed: !configured, cancel: cancel}); active {
+	replace := hasReplacementVersion(r.Header)
+	lease := &sessionLease{managed: !configured, cancel: cancel, done: make(chan struct{})}
+	previous, reserved := s.sessions.reserve(fingerprint, lease, replace)
+	if !reserved {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
-	defer s.active.Delete(fingerprint)
+	defer s.sessions.release(fingerprint, lease)
 	if !configured {
-		// Recheck after the lease becomes visible, so a revocation during setup
-		// is observed either here or by the active session watcher.
+		// The watcher can now revoke this lease while setup is in progress.
 		var allowed bool
 		ip, allowed = s.enrolledAddress(w, fingerprint)
 		if !allowed {
@@ -212,6 +202,9 @@ func (s *serverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
+	}
+	if replace {
+		w.Header().Set(replaceSessionHeader, replaceSessionVersion)
 	}
 	proxy := &masque.Proxy{}
 	conn, err := proxy.Proxy(w, req)
@@ -226,9 +219,61 @@ func (s *serverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := conn.AdvertiseRoute([]masque.IPRoute{defaultRoute}); err != nil {
 		return
 	}
+	if replace {
+		if !s.replaceSession(ctx, fingerprint, lease, previous, session) {
+			return
+		}
+	} else if !s.sessions.promote(ctx, fingerprint, lease) {
+		return
+	}
 	if s.forward == nil {
 		_ = session.Wait(ctx)
 		return
 	}
 	s.forward(ctx, session)
+}
+
+func (s *serverHandler) replaceSession(ctx context.Context, id [sha256.Size]byte, lease, previous *sessionLease, session *Session) bool {
+	setup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	request, err := session.conn.ReceiveAddressRequest(setup)
+	if err != nil {
+		return false
+	}
+	if len(request.Prefixes) != 1 || request.Prefixes[0] != session.Address {
+		// Keep the stream open while the peer receives the queued rejection.
+		if err := request.Respond(make([]netip.Prefix, len(request.Prefixes)), nil); err == nil {
+			_ = session.Wait(setup)
+		}
+		return false
+	}
+	if !s.replacementAuthorized(setup, id, lease, session.Address.Addr()) {
+		return false
+	}
+	if previous != nil {
+		previous.cancel()
+		// The old handler closes done after its relay and TUN route have been released.
+		select {
+		case <-previous.done:
+		case <-setup.Done():
+			return false
+		}
+		if !s.replacementAuthorized(setup, id, lease, session.Address.Addr()) {
+			return false
+		}
+	}
+	if !s.sessions.promote(setup, id, lease) {
+		return false
+	}
+	return request.Respond([]netip.Prefix{session.Address}, nil) == nil
+}
+
+func (s *serverHandler) replacementAuthorized(ctx context.Context, id [sha256.Size]byte, lease *sessionLease, ip netip.Addr) bool {
+	if lease.managed {
+		addresses, err := s.enrollment.AuthorizedDevices()
+		if err != nil || addresses[id] != ip {
+			return false
+		}
+	}
+	return ctx.Err() == nil
 }

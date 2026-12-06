@@ -38,9 +38,10 @@ func main() {
 	}
 	path := flag.String("config", "", "path to the client JSON profile")
 	sessionOnly := flag.Bool("session-only", false, "test CONNECT-IP without configuring the network")
+	replaceSession := flag.Bool("replace-session", false, "request replacement of the CONNECT-IP session for this device")
 	policyCache := flag.String("policy-cache", "", "check policy delivery using a cache file dedicated to this profile")
 	flag.Parse()
-	if *path == "" || flag.NArg() != 0 || (*sessionOnly && *policyCache != "") {
+	if *path == "" || flag.NArg() != 0 || (*policyCache != "" && (*sessionOnly || *replaceSession)) {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -48,13 +49,13 @@ func main() {
 	log.SetOutput(io.Discard)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *path, *sessionOnly, *policyCache); err != nil && !errors.Is(err, context.Canceled) {
+	if err := run(ctx, *path, *sessionOnly, *replaceSession, *policyCache); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "avp-client:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, path string, sessionOnly bool, policyCache string) error {
+func run(ctx context.Context, path string, sessionOnly, replaceSession bool, policyCache string) error {
 	profile, err := config.LoadClient(path)
 	if err != nil {
 		return err
@@ -83,7 +84,7 @@ func run(ctx context.Context, path string, sessionOnly bool, policyCache string)
 		socket = outer
 		outerPort = outer.LocalAddr().(*net.UDPAddr).AddrPort().Port()
 	}
-	session, err := connectip.Dial(ctx, profile, socket)
+	session, err := connectip.DialWithOptions(ctx, profile, socket, connectip.DialOptions{ReplaceSession: replaceSession})
 	if err != nil {
 		return err
 	}

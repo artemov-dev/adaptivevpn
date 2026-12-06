@@ -58,7 +58,7 @@ func (s *Session) WritePacket(buf []byte) error {
 }
 
 func (s *Session) Wait(ctx context.Context) error {
-	// This profile assigns a fixed address and does not use ADDRESS_REQUEST.
+	// This profile only accepts ADDRESS_REQUEST during replacement setup.
 	_, err := s.conn.ReceiveAddressRequest(ctx)
 	if ctx.Err() != nil {
 		return ctx.Err()

@@ -25,9 +25,8 @@ func Run(ctx context.Context, attempt func(context.Context, func()) error, waiti
 	return run(ctx, attempt, waiting, firstDelay, maxRetries)
 }
 
-// RunPersistent keeps recovering a previously established mobile session through
-// transient failures until it is stopped. A change of network can also interrupt
-// the initial handshake and should not require a separate Connect action.
+// RunPersistent retries temporary setup and session failures until it is stopped.
+// An attempt reports readiness again after each successful live path migration.
 func RunPersistent(ctx context.Context, attempt func(context.Context, func()) error, waiting func(time.Duration)) error {
 	return run(ctx, attempt, waiting, firstDelay, -1)
 }
@@ -41,11 +40,15 @@ func run(ctx context.Context, attempt func(context.Context, func()) error, waiti
 			return err
 		}
 		var readyAt time.Time
-		err := attempt(ctx, func() { readyAt = time.Now() })
+		var migrated bool
+		err := attempt(ctx, func() {
+			migrated = !readyAt.IsZero()
+			readyAt = time.Now()
+		})
 		if !readyAt.IsZero() {
 			connected = true
 			// A new network starts a new recovery after a working tunnel.
-			if time.Since(readyAt) >= stableSession || errors.Is(err, ErrNetworkChanged) {
+			if migrated || time.Since(readyAt) >= stableSession || errors.Is(err, ErrNetworkChanged) {
 				retries, delay = 0, initialDelay
 			}
 		}
@@ -56,7 +59,7 @@ func run(ctx context.Context, attempt func(context.Context, func()) error, waiti
 			return ctx.Err()
 		}
 		networkChanged := errors.Is(err, ErrNetworkChanged)
-		if !connected && !(retryLimit < 0 && networkChanged) {
+		if !connected && (retryLimit >= 0 || err == nil) {
 			return err
 		}
 		if err != nil && !connectip.IsTemporary(err) && !networkChanged {

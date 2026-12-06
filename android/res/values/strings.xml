@@ -4,6 +4,8 @@
     <string name="back">Назад</string>
     <string name="connect">Подключить</string>
     <string name="disconnect">Отключить</string>
+    <string name="vpn_settings">Настройки VPN</string>
+    <string name="vpn_lockdown_notice">При блокировке подключений без VPN прямые маршруты и исключённые приложения могут потерять доступ к сети</string>
     <string name="invite_label">Приглашение</string>
     <string name="invite_hint">Ссылка</string>
     <string name="paste">Вставить</string>
@@ -15,5 +17,6 @@
     <string name="save_app_exclusions">Сохранить</string>
     <string name="app_exclusions_saved">Исключения сохранены для этого телефона</string>
     <string name="app_exclusions_reconnect">Переподключите VPN, чтобы применить исключения</string>
+    <string name="app_exclusions_reconnect_managed">Переподключите VPN в настройках Android, чтобы применить исключения</string>
     <string name="no_apps_to_exclude">На телефоне нет приложений для выбора</string>
 </resources>

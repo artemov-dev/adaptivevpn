@@ -13,6 +13,7 @@ import android.net.VpnService;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
@@ -72,6 +73,7 @@ public final class MainActivity extends Activity {
             decodedInvitation = null;
         }
         boolean busy = VpnClientService.isBusy();
+        boolean systemManaged = VpnClientService.isSystemManaged();
         boolean canImport = !busy && !importing;
         boolean hasProfile = canImport && ProfileStore.active(this) != null;
         addButton.setEnabled(canImport);
@@ -82,14 +84,17 @@ public final class MainActivity extends Activity {
         scanButton.setEnabled(canImport);
         invitationInput.setEnabled(canImport);
         appExclusionsButton.setEnabled(!importing);
-        connectButton.setEnabled(!importing && (busy || hasProfile));
+        connectButton.setEnabled(!importing && (systemManaged || busy || hasProfile));
         connectButton.setActivated(hasProfile);
-        updateText(connectButton, getText(busy ? R.string.disconnect : R.string.connect));
+        updateText(connectButton, getText(systemManaged ? R.string.vpn_settings : busy ? R.string.disconnect : R.string.connect));
         updateText(status, VpnClientService.status());
 
         CharSequence notice = importMessage;
         if (notice == null && canImport && !hasProfile) {
             notice = getText(R.string.add_connection_hint);
+        }
+        if (notice == null && VpnClientService.isBlockingBypass()) {
+            notice = getText(R.string.vpn_lockdown_notice);
         }
         updateNotice(homeNotice, notice);
         updateNotice(addStatus, importMessage);
@@ -133,6 +138,10 @@ public final class MainActivity extends Activity {
         appExclusionsButton.setOnClickListener(v -> chooseExcludedApps());
         connectButton.setOnClickListener(v -> {
             importMessage = null;
+            if (VpnClientService.isSystemManaged()) {
+                startActivity(new Intent(Settings.ACTION_VPN_SETTINGS));
+                return;
+            }
             if (VpnClientService.isBusy()) {
                 startService(new Intent(this, VpnClientService.class).setAction(VpnClientService.STOP));
                 return;
@@ -187,8 +196,12 @@ public final class MainActivity extends Activity {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.save_app_exclusions, (dialog, button) -> {
                     AppExclusions.save(this, selected);
-                    showNotice(getString(VpnClientService.isBusy()
-                            ? R.string.app_exclusions_reconnect : R.string.app_exclusions_saved));
+                    int message = R.string.app_exclusions_saved;
+                    if (VpnClientService.isBusy()) {
+                        message = VpnClientService.isSystemManaged()
+                                ? R.string.app_exclusions_reconnect_managed : R.string.app_exclusions_reconnect;
+                    }
+                    showNotice(getString(message));
                 })
                 .show();
     }
@@ -451,6 +464,6 @@ public final class MainActivity extends Activity {
 
     private void connect() {
         importMessage = null;
-        startForegroundService(new Intent(this, VpnClientService.class));
+        startForegroundService(new Intent(this, VpnClientService.class).setAction(VpnClientService.START));
     }
 }

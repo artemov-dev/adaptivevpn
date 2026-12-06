@@ -18,28 +18,16 @@ var errPolicyUnauthorized = errors.New("policy server returned HTTP 403")
 
 type ApplyPolicy func(ctx context.Context, current, next policy.Document, save func() error) error
 
-// InitialPolicy checks the routing rules on the authenticated tunnel connection.
-// A valid cache permits a shorter startup deadline and fallback on transient failures.
-func (s *Session) InitialPolicy(ctx context.Context, cachePath string, cachedTimeout time.Duration) (policy.Document, bool, error) {
+// InitialPolicy uses a valid cache so the caller can start forwarding before WatchPolicy refreshes it.
+func (s *Session) InitialPolicy(ctx context.Context, cachePath string) (policy.Document, bool, error) {
 	cached, cacheErr := policy.Read(cachePath)
-	request := ctx
-	if cacheErr == nil {
-		var cancel context.CancelFunc
-		request, cancel = context.WithTimeout(ctx, cachedTimeout)
-		defer cancel()
-	}
-	next, err := s.fetchPolicy(request)
 	if ctx.Err() != nil {
 		return policy.Document{}, false, ctx.Err()
 	}
 	if cacheErr == nil {
-		if IsTemporary(err) && s.quic.Context().Err() == nil {
-			return cached, true, nil
-		}
-		if err == nil {
-			err = validatePolicyAdvance(cached, next)
-		}
+		return cached, true, nil
 	}
+	next, err := s.fetchPolicy(ctx)
 	return next, false, err
 }
 

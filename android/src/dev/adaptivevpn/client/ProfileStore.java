@@ -24,6 +24,7 @@ final class ProfileStore {
     private static final Set<String> FILES = new HashSet<>(Arrays.asList(PROFILE, SERVER_CA, DEVICE_CERT, DEVICE_KEY));
     private static final int MAX_FILE_BYTES = 256 * 1024;
     private static final String ACTIVE = "active";
+    private static final String RESUME_MANUAL = "resume_manual";
     private static final String ZIP_PROFILE = "profile-[0-9]+";
     private static final String INVITED_PROFILE = "invite-[0-9a-f]{64}";
 
@@ -44,6 +45,20 @@ final class ProfileStore {
         }
         File profile = new File(new File(context.getFilesDir(), name), PROFILE);
         return profile.isFile() ? profile : null;
+    }
+
+    static synchronized boolean wantsManualResume(Context context) {
+        return preferences(context).getBoolean(RESUME_MANUAL, false);
+    }
+
+    static synchronized boolean rememberManualResume(Context context, boolean enabled) {
+        SharedPreferences.Editor edit = preferences(context).edit();
+        if (enabled) {
+            edit.putBoolean(RESUME_MANUAL, true);
+        } else {
+            edit.remove(RESUME_MANUAL);
+        }
+        return edit.commit();
     }
 
     static void importInvitation(Context context, String link) throws IOException {
@@ -114,7 +129,7 @@ final class ProfileStore {
             throw new IOException("Отключите VPN перед заменой профиля");
         }
         File previous = active(context);
-        if (!preferences(context).edit().putString(ACTIVE, name).commit()) {
+        if (!preferences(context).edit().putString(ACTIVE, name).remove(RESUME_MANUAL).commit()) {
             throw new IOException("Не удалось сохранить выбранный профиль");
         }
         if (previous != null && previous.getParentFile().getName().matches(ZIP_PROFILE)) {

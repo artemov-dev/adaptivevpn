@@ -119,19 +119,21 @@ func TestPolicyOverExistingTransport(t *testing.T) {
 			t.Fatalf("unexpected sync: revision %d, cached %v, %v", got.Revision, cached, err)
 		}
 	}
-	checkInitial := func(wantCached bool) {
+	checkInitial := func(want policy.Document, wantCached bool) {
 		t.Helper()
-		got, cached, err := session.InitialPolicy(ctx, cache, time.Second)
-		if err != nil || cached != wantCached || got.Revision != doc.Revision || !got.SameRules(doc) {
+		got, cached, err := session.InitialPolicy(ctx, cache)
+		if err != nil || cached != wantCached || got.Revision != want.Revision || !got.SameRules(want) {
 			t.Fatalf("unexpected initial policy: revision %d, cached %v, %v", got.Revision, cached, err)
 		}
 	}
 	publish()
-	checkInitial(false)
+	checkInitial(doc, false)
 	checkSync(false)
+	previous := doc
 	doc.Revision++
 	doc.ExcludedApps = []string{"dev.adaptivevpn.routing.excluded"}
 	publish()
+	checkInitial(previous, true)
 	checkSync(false)
 	exchange()
 
@@ -143,9 +145,7 @@ func TestPolicyOverExistingTransport(t *testing.T) {
 	if _, _, err := connectip.RefreshPolicy(ctx, client, cache); err == nil {
 		t.Fatal("an older policy replaced the cache")
 	}
-	if _, _, err := session.InitialPolicy(ctx, cache, time.Second); err == nil {
-		t.Fatal("an older policy was accepted on the tunnel connection")
-	}
+	checkInitial(doc, true)
 	publish()
 
 	unknown := client
@@ -163,7 +163,7 @@ func TestPolicyOverExistingTransport(t *testing.T) {
 	if err := os.Remove(serverPath); err != nil {
 		t.Fatal(err)
 	}
-	checkInitial(true)
+	checkInitial(doc, true)
 	checkSync(true)
 	exchange()
 }

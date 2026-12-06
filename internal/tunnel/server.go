@@ -28,7 +28,9 @@ func (r *Router) Forward(ctx context.Context, session *connectip.Session) {
 	r.mu.Unlock()
 	defer func() {
 		r.mu.Lock()
-		delete(r.peers, peer)
+		if r.peers[peer] == queue {
+			delete(r.peers, peer)
+		}
 		r.mu.Unlock()
 	}()
 	_ = relay(ctx, session,

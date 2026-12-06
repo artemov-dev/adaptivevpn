@@ -90,20 +90,47 @@ int avp_connected(struct avp_callbacks *callbacks, jlong revision, int cached) {
     return finish_call(callbacks, env, attached);
 }
 
-static jlong get_network(struct avp_callbacks *callbacks, jmethodID method) {
+int avp_await_networks(struct avp_callbacks *callbacks, jlong revision, jlong **values) {
     int attached;
     JNIEnv *env = get_env(callbacks, &attached);
     if (!env) return -1;
-    jlong network = (*env)->CallLongMethod(env, callbacks->service, method);
-    return finish_call(callbacks, env, attached) ? network : -1;
+    jlongArray array = (*env)->CallObjectMethod(env, callbacks->service, callbacks->await_networks, revision);
+    int count = -1;
+    jlong *copy = NULL;
+    if (array) {
+        count = (*env)->GetArrayLength(env, array);
+        if (count > 0) {
+            copy = malloc((size_t)count * sizeof(*copy));
+            if (copy) {
+                (*env)->GetLongArrayRegion(env, array, 0, count, copy);
+            } else {
+                count = -1;
+            }
+        }
+        (*env)->DeleteLocalRef(env, array);
+    }
+    if (!finish_call(callbacks, env, attached)) {
+        free(copy);
+        return -1;
+    }
+    *values = copy;
+    return count;
 }
 
-jlong avp_network(struct avp_callbacks *callbacks) {
-    return get_network(callbacks, callbacks->network);
+int avp_update_network(struct avp_callbacks *callbacks, jlong handle) {
+    int attached;
+    JNIEnv *env = get_env(callbacks, &attached);
+    if (!env) return 0;
+    jboolean result = (*env)->CallBooleanMethod(env, callbacks->service, callbacks->update_network, handle);
+    return finish_call(callbacks, env, attached) && result;
 }
 
-jlong avp_await_network(struct avp_callbacks *callbacks) {
-    return get_network(callbacks, callbacks->await_network);
+void avp_request_cellular(struct avp_callbacks *callbacks, int needed) {
+    int attached;
+    JNIEnv *env = get_env(callbacks, &attached);
+    if (!env) return;
+    (*env)->CallVoidMethod(env, callbacks->service, callbacks->request_cellular, needed ? JNI_TRUE : JNI_FALSE);
+    finish_call(callbacks, env, attached);
 }
 
 void avp_reconnecting(struct avp_callbacks *callbacks) {
@@ -143,12 +170,15 @@ Java_dev_adaptivevpn_client_VpnClientService_runNative(
         callbacks.connected = (*env)->GetMethodID(env, type, "connected", "(JZ)V");
     }
     if (callbacks.connected) {
-        callbacks.network = (*env)->GetMethodID(env, type, "networkHandle", "()J");
+        callbacks.await_networks = (*env)->GetMethodID(env, type, "awaitNetworks", "(J)[J");
     }
-    if (callbacks.network) {
-        callbacks.await_network = (*env)->GetMethodID(env, type, "awaitNetwork", "()J");
+    if (callbacks.await_networks) {
+        callbacks.update_network = (*env)->GetMethodID(env, type, "updateTunnelNetwork", "(J)Z");
     }
-    if (callbacks.await_network) {
+    if (callbacks.update_network) {
+        callbacks.request_cellular = (*env)->GetMethodID(env, type, "requestCellular", "(Z)V");
+    }
+    if (callbacks.request_cellular) {
         callbacks.reconnecting = (*env)->GetMethodID(env, type, "reconnecting", "()V");
     }
     if (callbacks.reconnecting) {
