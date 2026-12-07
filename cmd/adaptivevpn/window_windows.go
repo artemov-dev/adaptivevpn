@@ -6,38 +6,44 @@ import (
 	"runtime"
 	"unsafe"
 
-	"adaptivevpn/internal/enrollment"
-	"adaptivevpn/internal/vpncontrol"
 	"golang.org/x/sys/windows"
 )
 
 const (
-	wmCreate          = 0x0001
-	wmDestroy         = 0x0002
-	wmClose           = 0x0010
-	wmSize            = 0x0005
-	wmPaint           = 0x000F
-	wmEraseBackground = 0x0014
-	wmMinMax          = 0x0024
-	wmDrawItem        = 0x002B
-	wmSetFont         = 0x0030
-	wmCommand         = 0x0111
-	wmTimer           = 0x0113
-	wmEditColor       = 0x0133
-	wmListColor       = 0x0134
-	wmStaticColor     = 0x0138
-	wmPaste           = 0x0302
-	wmPrintClient     = 0x0318
-	wmDPIChanged      = 0x02E0
-	wmOperation       = 0x8001
-	wmStatus          = 0x8002
+	wmCreate           = 0x0001
+	wmDestroy          = 0x0002
+	wmClose            = 0x0010
+	wmSize             = 0x0005
+	wmPaint            = 0x000F
+	wmEraseBackground  = 0x0014
+	wmMinMax           = 0x0024
+	wmDrawItem         = 0x002B
+	wmSetFont          = 0x0030
+	wmKeyDown          = 0x0100
+	wmChangeUIState    = 0x0127
+	wmCommand          = 0x0111
+	wmTimer            = 0x0113
+	wmEditColor        = 0x0133
+	wmListColor        = 0x0134
+	wmButtonColor      = 0x0135
+	wmStaticColor      = 0x0138
+	wmPaste            = 0x0302
+	wmPrintClient      = 0x0318
+	wmDPIChanged       = 0x02E0
+	wmOperation        = 0x8001
+	wmStatus           = 0x8002
+	wmConnectionResult = 0x8003
 
 	styleWindow      = 0x02CF0000 // WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
 	styleChild       = 0x50000000
 	styleTab         = 0x00010000
 	styleOwnerDraw   = 0x0000000B
+	styleAutoCheck   = 0x00000003
 	styleAutoHScroll = 0x00000080
 	styleEllipsis    = 0x00004000
+	styleNoPrefix    = 0x00000080 // SS_NOPREFIX
+	bmGetCheck       = 0x00F0
+	bmSetCheck       = 0x00F1
 	emSetSel         = 0x00B1
 	emSetLimitText   = 0x00C5
 	emSetCueBanner   = 0x1501
@@ -54,6 +60,7 @@ var (
 	gdi32               = windows.NewLazySystemDLL("gdi32.dll")
 	dwmapi              = windows.NewLazySystemDLL("dwmapi.dll")
 	comdlg32            = windows.NewLazySystemDLL("comdlg32.dll")
+	comctl32            = windows.NewLazySystemDLL("comctl32.dll")
 	winRegisterClass    = user32.NewProc("RegisterClassExW")
 	winCreateWindow     = user32.NewProc("CreateWindowExW")
 	winDefWindow        = user32.NewProc("DefWindowProcW")
@@ -143,7 +150,20 @@ func (app *application) show() error {
 	if hwnd == 0 {
 		return err
 	}
+	var bounds rect
+	if ok, _, _ := winGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&bounds))); ok != 0 {
+		monitor, _, _ := winMonitorFromWindow.Call(hwnd, 2) // MONITOR_DEFAULTTONEAREST
+		bounds.right = bounds.left + int32(app.px(initialWidth))
+		bounds.bottom = bounds.top + int32(app.px(initialHeight))
+		placeInWorkArea(hwnd, bounds, monitor)
+	}
 	winShowWindow.Call(hwnd, 1)
+	winSendMessage.Call(hwnd, wmChangeUIState, 0x00010002, 0) // UIS_CLEAR, UISF_HIDEFOCUS
+	if primary := app.controls[idConnect]; app.canFocus(primary) {
+		winSetFocus.Call(primary)
+	} else {
+		winSetFocus.Call(hwnd)
+	}
 	winUpdateWindow.Call(hwnd)
 	var message windowMessage
 	for {
@@ -153,6 +173,16 @@ func (app *application) show() error {
 			return err
 		case 0:
 			return nil
+		}
+		if message.code == wmKeyDown && message.wParam == 9 && app.tabFocus(message.hwnd) {
+			continue
+		}
+		if message.code == wmKeyDown && message.wParam == 13 && app.page == connectionPage &&
+			(message.hwnd == hwnd || message.hwnd == app.controls[idConnect]) {
+			if message.lParam&0x40000000 == 0 {
+				app.commandConnection()
+			}
+			continue
 		}
 		handled, _, _ := winDialogMessage.Call(hwnd, uintptr(unsafe.Pointer(&message)))
 		if handled == 0 {
@@ -173,9 +203,10 @@ func (app *application) windowProc(hwnd, message, wParam, lParam uintptr) uintpt
 			app.dpi = int(dpi)
 		}
 		app.fonts = newFonts(app.dpi)
-		app.brandTitleBar()
+		app.refreshTheme()
 		if !app.createControls() {
 			app.fonts.close()
+			app.brushes.close()
 			return ^uintptr(0)
 		}
 		app.layout()
@@ -186,11 +217,18 @@ func (app *application) windowProc(hwnd, message, wParam, lParam uintptr) uintpt
 	case wmSize:
 		if len(app.controls) != 0 && wParam != 1 {
 			app.layout()
+			app.revealFocus()
 		}
 		return 0
 	case wmMinMax:
 		info := (*minMaxInfo)(windowPointer(lParam))
-		info.minTrack = point{int32(app.px(800)), int32(app.px(674))}
+		monitor, _, _ := winMonitorFromWindow.Call(hwnd, 2)
+		width, height := int32(app.px(800)), int32(app.px(350))
+		if work, ok := monitorWorkArea(monitor); ok {
+			width = min(width, work.right-work.left)
+			height = min(height, work.bottom-work.top)
+		}
+		info.minTrack = point{width, height}
 		return 0
 	case wmDPIChanged:
 		app.dpi = int(uint16(wParam))
@@ -199,9 +237,13 @@ func (app *application) windowProc(hwnd, message, wParam, lParam uintptr) uintpt
 		app.updateFonts()
 		old.close()
 		bounds := (*rect)(windowPointer(lParam))
-		winSetWindowPos.Call(hwnd, 0, uintptr(bounds.left), uintptr(bounds.top), uintptr(bounds.right-bounds.left), uintptr(bounds.bottom-bounds.top), 0x0004|0x0010)
+		monitor, _, _ := winMonitorFromRect.Call(lParam, 2)
+		placeInWorkArea(hwnd, *bounds, monitor)
 		app.layout()
+		app.revealFocus()
 		return 0
+	case wmThemeChanged, wmSystemColorChange, wmSettingChange:
+		app.refreshTheme()
 	case wmPaint:
 		app.paint()
 		return 0
@@ -224,10 +266,18 @@ func (app *application) windowProc(hwnd, message, wParam, lParam uintptr) uintpt
 		}
 		return 1
 	case wmEditColor, wmListColor:
-		return editColors(wParam)
+		return app.editColors(wParam)
 	case wmStaticColor:
 		return app.controlColors(wParam, lParam)
+	case wmButtonColor:
+		if lParam == app.controls[idAutoConnect] {
+			return app.controlColors(wParam, lParam)
+		}
 	case wmCommand:
+		if lParam == 0 && uint16(wParam) == dialogOK && app.page == connectionPage {
+			app.commandConnection()
+			return 0
+		}
 		if lParam != 0 {
 			id, notification := int(uint16(wParam)), uint16(wParam>>16)
 			switch {
@@ -242,48 +292,66 @@ func (app *application) windowProc(hwnd, message, wParam, lParam uintptr) uintpt
 			}
 		}
 		return 0
+	case wmRevealFocus:
+		app.revealFocus()
+		return 0
+	case wmVScroll:
+		if lParam != 0 && lParam == app.controls[idPageScroll] {
+			app.pageScrollCommand(uint16(wParam))
+			return 0
+		}
+	case wmMouseWheel:
+		if app.scroll.limit > 0 {
+			app.scrollWheel(int(int16(wParam >> 16)))
+			return 0
+		}
 	case wmOperation:
 		app.finishOperation(<-app.results)
 		return 0
 	case wmStatus:
 		result := <-app.statuses
 		app.polling = false
-		if app.operation == 0 && result.generation == app.generation {
-			app.status, app.statusErr = *result.reply, result.err
-			if profile, err := vpncontrol.SelectedProfile(); err == nil {
-				app.profile = profile
-			}
+		if app.applyStatus(result) {
 			app.render()
+			focus, _, _ := winGetFocus.Call()
+			if primary := app.controls[idConnect]; app.page == connectionPage && focus == hwnd && app.canFocus(primary) {
+				winSetFocus.Call(primary)
+			}
 		} else {
 			app.refreshStatus()
 		}
 		return 0
+	case wmConnectionResult:
+		if app.applyConnectionResult(<-app.connectionResults) {
+			app.render()
+			app.refreshStatus()
+		}
+		return 0
 	case wmTimer:
+		if wParam == progressTimer {
+			if app.animationRunning {
+				app.tickConnectionAnimation()
+			}
+			return 0
+		}
 		app.updateInvitationClock()
 		app.refreshStatus()
 		return 0
 	case wmClose:
-		if app.operation != 0 {
+		if app.operation != 0 || app.pendingConnection != noConnectionRequest {
 			showMessage(app.hwnd, "Дождитесь завершения текущей операции.", messageInfo)
 			return 0
 		}
 	case wmDestroy:
 		winKillTimer.Call(hwnd, 1)
+		winKillTimer.Call(hwnd, progressTimer)
 		app.fonts.close()
+		app.brushes.close()
 		winPostQuit.Call(0)
 		return 0
 	}
 	result, _, _ := winDefWindow.Call(hwnd, message, wParam, lParam)
 	return result
-}
-
-func (app *application) brandTitleBar() {
-	if winSetDWMAttribute.Find() != nil {
-		return
-	}
-	for attribute, color := range map[uintptr]uint32{35: sidebarColor, 36: textColor, 34: outlineColor} {
-		winSetDWMAttribute.Call(app.hwnd, attribute, uintptr(unsafe.Pointer(&color)), 4)
-	}
 }
 
 func (app *application) createControls() bool {
@@ -292,50 +360,59 @@ func (app *application) createControls() bool {
 		class, text string
 		style       uint32
 	}{
-		{idConnect, "BUTTON", "Подключить", styleTab | styleOwnerDraw},
-		{idChoose, "BUTTON", "Выбрать файл", styleTab | styleOwnerDraw},
-		{idInvitation, "EDIT", "", styleTab | styleAutoHScroll},
-		{idPaste, "BUTTON", "Вставить", styleTab | styleOwnerDraw},
-		{idImport, "BUTTON", "Добавить", styleTab | styleOwnerDraw},
-		{idAutoConnect, "BUTTON", "Подключать VPN при входе в Windows", styleTab | styleOwnerDraw},
+		{idNavConnection, "BUTTON", "Подключение", styleTab | styleOwnerDraw},
+		{idNavAdmin, "BUTTON", "Управление сервером", styleTab | styleOwnerDraw},
+		{idNavSettings, "BUTTON", "Настройки", styleTab | styleOwnerDraw},
 		{idDiagnostic, "BUTTON", "Диагностика", styleTab | styleOwnerDraw},
 		{idState, "STATIC", "", 0},
 		{idNotice, "STATIC", "", 0},
-		{idProfile, "STATIC", "", styleEllipsis},
-		{idNavConnection, "BUTTON", "Подключение", styleTab | styleOwnerDraw},
-		{idNavDevices, "BUTTON", "Устройства", styleTab | styleOwnerDraw},
-		{idVPSTarget, "EDIT", "", styleTab | styleAutoHScroll},
-		{idDeviceRefresh, "BUTTON", "Обновить", styleTab | styleOwnerDraw},
+		{idConnectionWarning, "STATIC", "", 0},
+		{idConnect, "BUTTON", "Добавить профиль", styleTab | styleOwnerDraw},
+		{idCheckService, "BUTTON", "Проверить службу", styleTab | styleOwnerDraw},
+		{idConnectionNotice, "STATIC", "", 0},
+		{idProfile, "STATIC", "", styleEllipsis | styleNoPrefix},
+		{idProfileDetails, "BUTTON", "Детали профиля", styleTab | styleOwnerDraw},
+		{idDiagnosticText, "EDIT", "", styleTab | 0x00200844}, // WS_VSCROLL, ES_READONLY, ES_AUTOVSCROLL, ES_MULTILINE
+		{idRunDiagnostic, "BUTTON", "Проверить связь", styleTab | styleOwnerDraw},
+		{idProfileDetailsNotice, "STATIC", "", styleEllipsis | styleNoPrefix},
+		{idProfilePath, "EDIT", "", styleTab | styleAutoHScroll | 0x0800}, // ES_READONLY
+		{idChangeProfile, "BUTTON", "Сменить профиль…", styleTab | styleOwnerDraw},
+		{idAutoConnect, "BUTTON", "Подключать VPN при входе в Windows", styleTab | styleAutoCheck},
+		{idAutoConnectNotice, "STATIC", "", 0},
+		{idSetupOpen, "BUTTON", "Установить VPS", styleTab | styleOwnerDraw},
+		{idSetupBack, "BUTTON", "К серверу", styleTab | styleOwnerDraw},
 		{idInviteOpen, "BUTTON", "Пригласить", styleTab | styleOwnerDraw},
+		{idInviteBack, "BUTTON", "К устройствам", styleTab | styleOwnerDraw},
+		{idNavServer, "BUTTON", "Сервер", styleTab | styleOwnerDraw},
+		{idNavDevices, "BUTTON", "Устройства и приглашения", styleTab | styleOwnerDraw},
+		{idNavRules, "BUTTON", "Серверные правила", styleTab | styleOwnerDraw},
+		{idAdminTargetSummary, "STATIC", "", styleEllipsis | styleNoPrefix},
+		{idVPSTarget, "EDIT", "", styleTab | styleAutoHScroll},
+		{idAdminSSHPort, "EDIT", "", styleTab | 0x2000},
+		{idServerStatus, "BUTTON", "Статус", styleTab | styleOwnerDraw},
+		{idDeviceRefresh, "BUTTON", "Обновить", styleTab | styleOwnerDraw},
+		{idRulesStatus, "BUTTON", "Проверить", styleTab | styleOwnerDraw},
+		{idServerStart, "BUTTON", "Запустить", styleTab | styleOwnerDraw},
+		{idServerStop, "BUTTON", "Остановить", styleTab | styleOwnerDraw},
+		{idServerRestart, "BUTTON", "Перезапустить", styleTab | styleOwnerDraw},
+		{idServerLogs, "BUTTON", "Журнал", styleTab | styleOwnerDraw},
+		{idServerVersion, "EDIT", "", styleTab | styleAutoHScroll},
+		{idServerUpdate, "BUTTON", "Обновить сервер", styleTab | styleOwnerDraw},
+		{idServerInvites, "BUTTON", "Включить приглашения", styleTab | styleOwnerDraw},
+		{idServerOutput, "EDIT", "", styleTab | 0x00200844}, // WS_VSCROLL, ES_READONLY, ES_AUTOVSCROLL, ES_MULTILINE
+		{idServerNotice, "STATIC", "", 0},
+		{idServerUninstall, "BUTTON", "Удалить сервер", styleTab | styleOwnerDraw},
+		{idSetupVPNPort, "EDIT", "443", styleTab | 0x2000},
+		{idSetupStart, "BUTTON", "Начать установку", styleTab | styleOwnerDraw},
+		{idSetupNotice, "STATIC", "", 0},
+		{idSetupProfile, "BUTTON", "Папка профиля", styleTab | styleOwnerDraw},
 		{idDeviceList, "LISTBOX", "", styleTab | 0x00200151}, // WS_VSCROLL, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT
 		{idDeviceRevoke, "BUTTON", "Отозвать доступ", styleTab | styleOwnerDraw},
 		{idDevicesNotice, "STATIC", "", 0},
-		{idInviteBack, "BUTTON", "К устройствам", styleTab | styleOwnerDraw},
 		{idInviteName, "EDIT", "", styleTab | styleAutoHScroll},
 		{idInviteTTL, "EDIT", "", styleTab | 0x2000}, // ES_NUMBER
 		{idInviteCreate, "BUTTON", "Создать QR-код", styleTab | styleOwnerDraw},
 		{idInviteNotice, "STATIC", "", 0},
-		{idNavServer, "BUTTON", "Сервер", styleTab | styleOwnerDraw},
-		{idNavRules, "BUTTON", "Правила", styleTab | styleOwnerDraw},
-		{idAdminSSHPort, "EDIT", "", styleTab | 0x2000},
-		{idServerStatus, "BUTTON", "Статус", styleTab | styleOwnerDraw},
-		{idServerLogs, "BUTTON", "Журнал", styleTab | styleOwnerDraw},
-		{idServerStart, "BUTTON", "Запустить", styleTab | styleOwnerDraw},
-		{idServerStop, "BUTTON", "Остановить", styleTab | styleOwnerDraw},
-		{idServerRestart, "BUTTON", "Перезапустить", styleTab | styleOwnerDraw},
-		{idServerVersion, "EDIT", "", styleTab | styleAutoHScroll},
-		{idServerUpdate, "BUTTON", "Обновить сервер", styleTab | styleOwnerDraw},
-		{idServerInvites, "BUTTON", "Включить приглашения", styleTab | styleOwnerDraw},
-		{idServerUninstall, "BUTTON", "Удалить сервер", styleTab | styleOwnerDraw},
-		{idServerOutput, "EDIT", "", styleTab | 0x00200844}, // WS_VSCROLL, ES_READONLY, ES_AUTOVSCROLL, ES_MULTILINE
-		{idServerNotice, "STATIC", "", 0},
-		{idSetupOpen, "BUTTON", "Установить VPS", styleTab | styleOwnerDraw},
-		{idSetupBack, "BUTTON", "К серверу", styleTab | styleOwnerDraw},
-		{idSetupVPNPort, "EDIT", "443", styleTab | 0x2000},
-		{idSetupStart, "BUTTON", "Начать установку", styleTab | styleOwnerDraw},
-		{idSetupProfile, "BUTTON", "Папка профиля", styleTab | styleOwnerDraw},
-		{idSetupNotice, "STATIC", "", 0},
-		{idRulesStatus, "BUTTON", "Проверить", styleTab | styleOwnerDraw},
 		{idRulesDate, "EDIT", "", styleTab | styleAutoHScroll},
 		{idRulesRefresh, "BUTTON", "Обновить RU", styleTab | styleOwnerDraw},
 		{idRulesEnable, "BUTTON", "Включить", styleTab | styleOwnerDraw},
@@ -345,7 +422,9 @@ func (app *application) createControls() bool {
 		{idRulesAdd, "BUTTON", "Добавить", styleTab | styleOwnerDraw},
 		{idRulesRemove, "BUTTON", "Убрать", styleTab | styleOwnerDraw},
 		{idRulesNotice, "STATIC", "", 0},
+		{idPageScroll, "SCROLLBAR", "Прокрутка страницы", 1}, // SBS_VERT
 	}
+	app.focusCallback = windows.NewCallback(app.focusProc)
 	for _, control := range controls {
 		hwnd, _, _ := winCreateWindow.Call(0, uintptr(unsafe.Pointer(wide(control.class))), uintptr(unsafe.Pointer(wide(control.text))),
 			uintptr(styleChild|control.style), 0, 0, 0, 0, app.hwnd, uintptr(control.id), 0, 0)
@@ -353,10 +432,10 @@ func (app *application) createControls() bool {
 			return false
 		}
 		app.controls[control.id] = hwnd
+		if control.style&styleTab != 0 {
+			winSetWindowSubclass.Call(hwnd, app.focusCallback, 1, 0)
+		}
 	}
-	edit := app.controls[idInvitation]
-	winSendMessage.Call(edit, emSetLimitText, enrollment.MaxLinkLength, 0)
-	winSendMessage.Call(edit, emSetCueBanner, 1, uintptr(unsafe.Pointer(wide("Вставьте ссылку приглашения"))))
 	winSendMessage.Call(app.controls[idVPSTarget], emSetLimitText, 253, 0)
 	winSendMessage.Call(app.controls[idVPSTarget], emSetCueBanner, 1, uintptr(unsafe.Pointer(wide("SSH-алиас или user@адрес"))))
 	winSendMessage.Call(app.controls[idInviteName], emSetLimitText, 128, 0)
@@ -366,7 +445,7 @@ func (app *application) createControls() bool {
 		id, limit int
 		hint      string
 	}{
-		{idAdminSSHPort, 5, "Из конфига"}, {idSetupVPNPort, 5, "443"}, {idServerVersion, 32, "Версия"},
+		{idAdminSSHPort, 5, "SSH-порт"}, {idSetupVPNPort, 5, "443"}, {idServerVersion, 32, "Версия"},
 		{idRulesDate, 10, "ГГГГ-ММ-ДД"}, {idRulesPackage, 255, "com.example.app"},
 	} {
 		winSendMessage.Call(app.controls[field.id], emSetLimitText, uintptr(field.limit), 0)
@@ -394,41 +473,43 @@ func (app *application) px(units int) int { return (units*app.dpi + 48) / 96 }
 func (app *application) clientWidth() int {
 	var bounds rect
 	winGetClientRect.Call(app.hwnd, uintptr(unsafe.Pointer(&bounds)))
-	return int(bounds.right) * 96 / app.dpi
+	return (int(bounds.right) - app.scroll.width) * 96 / app.dpi
 }
 
 func (app *application) layout() {
+	app.layoutScroll()
 	left := sidebarWidth + mainPadding
 	right := app.clientWidth() - mainPadding
 	app.move(idNavConnection, 20, 94, sidebarWidth-40, 40)
-	app.move(idNavDevices, 20, 143, sidebarWidth-40, 40)
-	app.move(idNavServer, 20, 192, sidebarWidth-40, 40)
-	app.move(idNavRules, 20, 241, sidebarWidth-40, 40)
-	if app.page == devicesPage || app.page == invitationPage {
+	app.move(idNavAdmin, 20, 143, sidebarWidth-40, 50)
+	app.move(idNavSettings, 20, 202, sidebarWidth-40, 40)
+	if app.page.adminSection() != connectionPage {
+		app.layoutAdminHeader(left, right)
+	}
+	switch app.page {
+	case devicesPage, invitationPage:
 		app.layoutDevices(left, right)
-		winInvalidate.Call(app.hwnd, 0, 0)
-		return
-	}
-	if app.page != connectionPage {
+	case serverPage, serverSetupPage, rulesPage:
 		app.layoutAdmin(left, right)
-		winInvalidate.Call(app.hwnd, 0, 0)
-		return
+	case settingsPage:
+		app.move(idAutoConnect, left+24, 110, right-left-48, 30)
+		app.move(idAutoConnectNotice, left+24, 150, right-left-48, 52)
+	case profilePage:
+		app.move(idProfileDetailsNotice, left+24, 112, right-left-48, 24)
+		app.move(idProfilePath, left+34, 178, right-left-68, 24)
+		app.move(idChangeProfile, left+24, 222, 179, 38)
+	default:
+		app.layoutConnection(left, right)
 	}
-	app.move(idState, left+24, 118, right-left-226, 36)
-	app.move(idNotice, left+24, 164, right-left-226, 76)
-	app.move(idConnect, left+24, 248, 212, 40)
-	app.move(idProfile, left+24, 368, right-left-188, 24)
-	app.move(idChoose, right-147, 346, 124, 38)
-	app.move(idInvitation, left+36, 475, right-left-255, 24)
-	app.move(idPaste, right-202, 466, 84, 40)
-	app.move(idImport, right-108, 466, 85, 40)
-	app.move(idAutoConnect, left, 542, right-left, 54)
-	app.move(idDiagnostic, 20, 304, sidebarWidth-40, 42)
 	winInvalidate.Call(app.hwnd, 0, 0)
 }
 
 func (app *application) move(id, x, y, width, height int) {
-	winMoveWindow.Call(app.controls[id], uintptr(app.px(x)), uintptr(app.px(y)), uintptr(app.px(max(width, 1))), uintptr(app.px(height)), 1)
+	top := app.px(y)
+	if x >= sidebarWidth {
+		top -= app.scroll.offset
+	}
+	winMoveWindow.Call(app.controls[id], uintptr(app.px(x)), uintptr(top), uintptr(app.px(max(width, 1))), uintptr(app.px(height)), 1)
 }
 
 func setText(hwnd uintptr, value string) {

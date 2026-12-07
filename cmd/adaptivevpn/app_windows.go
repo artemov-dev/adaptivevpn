@@ -2,21 +2,15 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"log"
 	"os"
-	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
-	"adaptivevpn/internal/config"
 	"adaptivevpn/internal/setup"
-	"adaptivevpn/internal/transport/connectip"
 	"adaptivevpn/internal/vpncontrol"
-	"golang.org/x/sys/windows"
+	"adaptivevpn/internal/wininstall"
 )
 
 const (
@@ -73,11 +67,24 @@ const (
 	idRulesAdd
 	idRulesRemove
 	idRulesNotice
+	idNavSettings
+	idAutoConnectNotice
+	idProfileDetails
+	idProfilePath
+	idChangeProfile
+	idProfileDetailsNotice
+	idImportNotice
+	idConnectionWarning
+	idConnectionNotice
+	idCheckService
+	idDiagnosticText
+	idRunDiagnostic
+	idNavAdmin
+	idAdminTargetSummary
+	idPageScroll
 )
 
 type operationResult struct {
-	generation int
-	reply      *vpncontrol.Reply
 	profile    string
 	message    string
 	devices    []setup.RegisteredDevice
@@ -88,28 +95,50 @@ type operationResult struct {
 }
 
 type application struct {
-	hwnd        uintptr
-	controls    map[int]uintptr
-	fonts       windowFonts
-	dpi         int
-	profile     string
-	status      vpncontrol.Reply
-	statusErr   error
-	notice      string
-	operation   int
-	generation  int
-	polling     bool
-	autoConnect bool
-	startupErr  error
-	results     chan operationResult
-	statuses    chan operationResult
-	page        appPage
-	devices     deviceView
-	admin       adminView
+	hwnd                  uintptr
+	controls              map[int]uintptr
+	fonts                 windowFonts
+	colors                palette
+	brushes               themeBrushes
+	logos                 themeLogos
+	dpi                   int
+	scroll                pageScroll
+	focusCallback         uintptr
+	profile               string
+	profileName           string
+	namedProfile          string
+	profileDialog         uintptr
+	profileDialogCallback uintptr
+	status                vpncontrol.Reply
+	statusErr             error
+	statusGeneration      uint64
+	awaitingStatus        bool
+	commandID             uint64
+	pendingConnection     connectionRequest
+	connectionIssue       vpnIssue
+	issueRequest          connectionRequest
+	ignoredFailure        vpncontrol.Reply
+	notice                string
+	operation             int
+	polling               bool
+	diagnosticsOpen       bool
+	diagnosticMessage     string
+	animationRunning      bool
+	progressFrame         int
+	autoConnect           bool
+	autoConnectNotice     string
+	profileImportNotice   string
+	results               chan operationResult
+	statuses              chan statusResult
+	connectionResults     chan connectionResult
+	page                  appPage
+	devices               deviceView
+	admin                 adminView
 }
 
 func main() {
 	log.SetOutput(io.Discard)
+	_ = wininstall.MigrateUser()
 	if len(os.Args) == 2 && os.Args[1] == autoConnectFlag {
 		if connectAtLogon() != nil {
 			os.Exit(1)
@@ -119,16 +148,20 @@ func main() {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	app := &application{
-		controls: make(map[int]uintptr),
-		results:  make(chan operationResult, 1),
-		statuses: make(chan operationResult, 1),
+		controls:          make(map[int]uintptr),
+		results:           make(chan operationResult, 1),
+		statuses:          make(chan statusResult, 1),
+		connectionResults: make(chan connectionResult, 2),
 	}
 	var err error
 	app.profile, err = vpncontrol.SelectedProfile()
 	if err != nil {
 		app.notice = "Не удалось прочитать выбранный профиль. Выберите файл заново."
 	}
-	app.autoConnect, app.startupErr = autoConnectEnabled()
+	app.autoConnect, err = autoConnectEnabled()
+	if err != nil {
+		app.autoConnectNotice = "Не удалось прочитать настройку автоподключения."
+	}
 	app.admin.target, err = setup.DefaultTarget()
 	if err != nil {
 		app.admin.notice = "Не удалось прочитать сохранённый VPS. Укажите адрес вручную."
@@ -139,31 +172,13 @@ func main() {
 	}
 }
 
-func (app *application) refreshStatus() {
-	if app.polling || app.operation != 0 {
-		return
-	}
-	app.polling = true
-	hwnd := app.hwnd
-	generation := app.generation
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		defer cancel()
-		reply, err := vpncontrol.Call(ctx, vpncontrol.Request{Action: "status"})
-		app.statuses <- operationResult{generation: generation, reply: &reply, err: err}
-		winPostMessage.Call(hwnd, wmStatus, 0, 0)
-	}()
-}
-
 func (app *application) run(operation int, work func(context.Context) operationResult) {
-	app.generation++
 	app.operation = operation
-	app.notice = ""
 	app.render()
 	hwnd := app.hwnd
 	go func() {
 		timeout := time.Minute
-		if operation >= idServerStatus {
+		if operation >= idServerStatus && operation <= idRulesNotice {
 			timeout = 5 * time.Minute
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -183,46 +198,52 @@ func (app *application) finishOperation(result operationResult) {
 		app.refreshStatus()
 		return
 	}
-	if operation >= idServerStatus {
+	if operation >= idServerStatus && operation <= idRulesNotice {
 		app.finishAdminOperation(operation, result.admin)
 		app.render()
 		app.refreshStatus()
 		return
 	}
-	if result.reply != nil {
-		app.status = *result.reply
+	if operation == idChoose || operation == idImport {
+		app.finishProfileImport(operation, result)
+		app.render()
+		app.refreshStatus()
+		return
 	}
-	if result.profile != "" {
-		app.profile = result.profile
-	}
-	if result.err != nil {
-		app.notice = result.message
-		if operation != idImport && result.err.Error() != "" {
-			app.notice += " " + result.err.Error()
-		}
-		if operation == idImport || operation == idDiagnostic {
-			showMessage(app.hwnd, app.notice, messageError)
-		}
-	} else {
-		app.notice = result.message
-		if operation == idImport {
-			setText(app.controls[idInvitation], "")
-		}
-		if operation == idDiagnostic {
-			showMessage(app.hwnd, result.message, messageInfo)
-		}
+	if operation == idRunDiagnostic && result.profile == app.shownProfile() {
+		app.diagnosticMessage = result.message
 	}
 	app.render()
 	app.refreshStatus()
 }
 
 func (app *application) command(id int) {
+	switch id {
+	case idConnect:
+		app.commandConnection()
+		return
+	case idCheckService:
+		app.refreshStatus()
+		return
+	case idDiagnostic:
+		app.diagnosticsOpen = !app.diagnosticsOpen
+		app.layout()
+		app.render()
+		return
+	}
 	if app.operation != 0 {
 		return
 	}
 	switch id {
 	case idNavConnection:
 		app.switchPage(connectionPage)
+	case idNavSettings:
+		app.switchPage(settingsPage)
+	case idProfileDetails:
+		app.switchPage(profilePage)
+		winSetFocus.Call(app.controls[idProfilePath])
+	case idChangeProfile:
+		app.openProfileDialog()
 	case idNavDevices, idInviteBack:
 		previous := app.page
 		app.switchPage(devicesPage)
@@ -242,240 +263,71 @@ func (app *application) command(id int) {
 			app.clearInvitation("")
 			winSetFocus.Call(app.controls[idInviteName])
 		}
-	case idNavServer, idNavRules, idSetupOpen, idSetupBack, idSetupStart, idSetupProfile,
+	case idNavAdmin, idNavServer, idNavRules, idSetupOpen, idSetupBack, idSetupStart, idSetupProfile,
 		idServerStatus, idServerLogs, idServerStart, idServerStop, idServerRestart, idServerUpdate, idServerInvites, idServerUninstall,
 		idRulesStatus, idRulesRefresh, idRulesEnable, idRulesDisable, idRulesAdd, idRulesRemove:
 		app.adminCommand(id)
-	case idConnect:
-		if app.statusErr != nil {
-			app.refreshStatus()
-			return
-		}
-		profile := app.profile
-		if app.active() {
-			app.run(idConnect, func(ctx context.Context) operationResult {
-				reply, err := vpncontrol.Call(ctx, vpncontrol.Request{Action: "disconnect"})
-				return connectionResult(reply, err, "Не удалось отключить VPN.")
-			})
-		} else if profile != "" {
-			app.run(idConnect, func(ctx context.Context) operationResult {
-				reply, err := vpncontrol.Connect(ctx, profile)
-				return connectionResult(reply, err, "Не удалось подключить VPN.")
-			})
-		}
-	case idChoose:
-		if !app.active() {
-			app.chooseProfile()
-		}
-	case idPaste:
-		edit := app.controls[idInvitation]
-		winSendMessage.Call(edit, emSetSel, 0, ^uintptr(0))
-		winSendMessage.Call(edit, wmPaste, 0, 0)
-		winSetFocus.Call(edit)
-	case idImport:
-		if !app.active() {
-			app.importInvitation()
-		}
 	case idAutoConnect:
-		if app.profile != "" {
+		if app.profile != "" || app.autoConnect {
 			app.toggleAutoConnect()
 		}
-	case idDiagnostic:
-		if app.profile != "" {
+	case idRunDiagnostic:
+		if app.shownProfile() != "" {
 			app.diagnostic()
 		}
 	}
 }
 
-func connectionResult(reply vpncontrol.Reply, err error, message string) operationResult {
-	result := operationResult{err: err}
-	if reply.State != "" {
-		result.reply = &reply
-	}
-	if result.err == nil && reply.Failure != "" {
-		result.err = errors.New(reply.Failure)
-	}
-	if result.err != nil {
-		result.message = message
-	}
-	return result
-}
-
-func (app *application) chooseProfile() {
-	path, err := pickProfile(app.hwnd)
-	if err != nil {
-		showMessage(app.hwnd, "Не удалось открыть окно выбора файла.", messageError)
-		return
-	}
-	if path == "" {
-		return
-	}
-	app.run(idChoose, func(context.Context) operationResult { return selectProfile(path) })
-}
-
-func selectProfile(path string) operationResult {
-	if _, err := config.LoadClient(path); err != nil {
-		return operationResult{message: "Не удалось прочитать профиль.", err: err}
-	}
-	if err := vpncontrol.SaveProfile(path, false); err != nil {
-		return operationResult{message: "Не удалось сохранить выбор профиля.", err: err}
-	}
-	return operationResult{profile: path, message: "Профиль выбран. Можно подключиться."}
-}
-
-func (app *application) importInvitation() {
-	link := strings.TrimSpace(windowText(app.controls[idInvitation]))
-	if !strings.HasPrefix(link, "adaptivevpn://invite#") {
-		showMessage(app.hwnd, "Вставьте ссылку приглашения AdaptiveVPN.", messageInfo)
-		return
-	}
-	app.run(idImport, func(ctx context.Context) operationResult {
-		path, err := vpncontrol.ImportProfile(ctx, link)
-		if err != nil {
-			// An error from the enrollment path may include the invitation URL.
-			return operationResult{message: "Не удалось принять приглашение. Проверьте сеть и срок действия ссылки.", err: err}
-		}
-		result := selectProfile(path)
-		if result.err == nil {
-			result.message = "Профиль добавлен. Можно подключиться."
-		}
-		return result
-	})
-}
-
 func (app *application) toggleAutoConnect() {
-	enabled := !app.autoConnect
+	checked, _, _ := winSendMessage.Call(app.controls[idAutoConnect], bmGetCheck, 0, 0)
+	enabled := checked == 1
 	if err := setAutoConnect(enabled); err != nil {
-		showMessage(app.hwnd, "Не удалось изменить настройку автоподключения. "+err.Error(), messageError)
-		return
+		app.autoConnectNotice = "Не удалось сохранить настройку. Попробуйте ещё раз."
+	} else {
+		app.autoConnect, app.autoConnectNotice = enabled, ""
 	}
-	app.autoConnect, app.startupErr = enabled, nil
-	app.render()
+	app.renderSettings()
 }
 
-func (app *application) diagnostic() {
-	path, active := app.profile, app.active()
-	if active && app.status.Profile != "" {
-		path = app.status.Profile
+func (app *application) renderSettings() {
+	var check uintptr
+	if app.autoConnect {
+		check = 1 // BST_CHECKED
 	}
-	app.run(idDiagnostic, func(ctx context.Context) operationResult {
-		result := operationResult{message: "Проверка соединения не прошла."}
-		profile, err := config.LoadClient(path)
-		if err != nil {
-			result.err = err
-			return result
-		}
-		doc, _, err := connectip.CheckPolicy(ctx, profile, "", nil)
-		if err != nil {
-			result.err = err
-			return result
-		}
-		result.message = fmt.Sprintf("Политика получена с сервера. Версия %d, IPv4-префиксов %d.", doc.Revision, len(doc.RUIPv4))
-		if !active {
-			session, err := connectip.Dial(ctx, profile, nil)
-			if err != nil {
-				return operationResult{message: result.message + " Не удалось открыть тестовую VPN-сессию.", err: err}
-			}
-			_ = session.Close()
-			result.message += "\r\nТестовая VPN-сессия открылась успешно."
-		}
-		return result
-	})
-}
-
-func (app *application) active() bool {
-	switch app.status.State {
-	case "connecting", "connected", "reconnecting", "disconnecting":
-		return true
+	winSendMessage.Call(app.controls[idAutoConnect], bmSetCheck, check, 0)
+	enable(app.controls[idAutoConnect], app.operation == 0 && (app.profile != "" || app.autoConnect))
+	notice := app.autoConnectNotice
+	if notice == "" && app.profile == "" {
+		notice = "Сначала добавьте профиль в разделе «Подключение»."
 	}
-	return false
+	setText(app.controls[idAutoConnectNotice], notice)
 }
 
 func (app *application) render() {
-	enable(app.controls[idNavConnection], app.operation == 0)
-	enable(app.controls[idNavDevices], app.operation == 0)
-	enable(app.controls[idNavServer], app.operation == 0)
-	enable(app.controls[idNavRules], app.operation == 0)
-	if app.page == devicesPage || app.page == invitationPage {
+	idle := app.operation == 0
+	for _, id := range []int{idNavConnection, idNavAdmin, idNavSettings, idNavDevices, idNavServer, idNavRules} {
+		enable(app.controls[id], idle)
+	}
+	app.renderProfileDialog()
+	if app.page != connectionPage {
+		app.updateConnectionAnimation(false)
+	}
+	if app.page.adminSection() != connectionPage {
+		app.renderAdminHeader(idle)
+	}
+	switch app.page {
+	case settingsPage:
+		app.renderSettings()
+		return
+	case profilePage:
+		app.renderProfileDetails()
+		return
+	case devicesPage, invitationPage:
 		app.renderDevices()
 		return
-	}
-	if app.page != connectionPage {
+	case serverPage, serverSetupPage, rulesPage:
 		app.renderAdmin()
 		return
 	}
-	state, detail := "VPN отключён", "Выберите профиль или добавьте приглашение."
-	label := "Подключить"
-	if app.profile != "" {
-		detail = "Профиль готов к подключению."
-	}
-	if app.statusErr != nil {
-		state, detail, label = "Служба недоступна", "Установите и запустите службу AdaptiveVPN в Windows.", "Проверить службу"
-		if errors.Is(app.statusErr, windows.ERROR_ACCESS_DENIED) {
-			detail = "Откройте AdaptiveVPN под учётной записью, которой разрешено управление службой."
-		}
-	} else {
-		switch app.status.State {
-		case "":
-			state, detail = "Проверяем службу…", "Получаем состояние VPN."
-		case "connecting":
-			state, detail, label = "Подключение…", "Устанавливаем VPN-соединение.", "Отключить"
-		case "connected":
-			state, detail, label = "VPN подключён", "Трафик идёт по правилам выбранного профиля.", "Отключить"
-		case "reconnecting":
-			state, detail, label = "Переподключение…", "Служба восстанавливает VPN-соединение.", "Отключить"
-		case "disconnecting":
-			state, detail, label = "Отключение…", "Служба восстанавливает настройки Windows.", "Отключение…"
-		case "failed":
-			state, detail = "Ошибка подключения", app.status.Failure
-		}
-	}
-	if app.notice != "" {
-		detail = app.notice
-	}
-	if app.operation == idConnect {
-		label = "Подождите…"
-		if app.active() {
-			state, detail = "Отключение…", "Служба восстанавливает настройки Windows."
-		} else {
-			state, detail = "Подключение…", "Устанавливаем VPN-соединение."
-		}
-	} else if app.operation == idImport {
-		detail = "Регистрируем устройство по приглашению…"
-	} else if app.operation == idDiagnostic {
-		detail = "Проверяем связь с VPN-сервером…"
-	}
-	shownProfile := app.profile
-	if app.statusErr == nil && app.active() && app.status.Profile != "" {
-		shownProfile = app.status.Profile
-	}
-	profileText := "Профиль не выбран"
-	if shownProfile != "" {
-		profileText = shownProfile
-		if len([]rune(profileText)) > 63 {
-			profileText = "…\\" + filepath.Join(filepath.Base(filepath.Dir(shownProfile)), filepath.Base(shownProfile))
-		}
-	}
-	autoLabel := "Подключать VPN при входе в Windows"
-	if app.autoConnect {
-		autoLabel += "  ·  Вкл."
-	} else {
-		autoLabel += "  ·  Выкл."
-	}
-	if app.startupErr != nil {
-		autoLabel += "  ·  Недоступно"
-	}
-	setText(app.controls[idConnect], label)
-	setText(app.controls[idState], state)
-	setText(app.controls[idNotice], detail)
-	setText(app.controls[idProfile], profileText)
-	setText(app.controls[idAutoConnect], autoLabel)
-	idle := app.operation == 0
-	enable(app.controls[idConnect], idle && (app.statusErr != nil || app.profile != "" || app.active()) && app.status.State != "disconnecting")
-	enable(app.controls[idChoose], idle && !app.active())
-	enable(app.controls[idInvitation], idle && !app.active())
-	enable(app.controls[idPaste], idle && !app.active())
-	enable(app.controls[idImport], idle && !app.active())
-	enable(app.controls[idDiagnostic], idle && app.profile != "")
-	enable(app.controls[idAutoConnect], idle && app.profile != "" && app.startupErr == nil)
+	app.renderConnection()
 }

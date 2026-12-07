@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -58,25 +59,73 @@ func (admin adminView) targetHint() string {
 func (app *application) updateTarget() {
 	target := strings.TrimSpace(windowText(app.controls[idVPSTarget]))
 	sshPort := strings.TrimSpace(windowText(app.controls[idAdminSSHPort]))
-	if app.admin.target == target && app.admin.sshPort == sshPort {
+	if app.operation != 0 {
+		setText(app.controls[idVPSTarget], app.admin.target)
+		setText(app.controls[idAdminSSHPort], app.admin.sshPort)
 		return
 	}
-	app.admin = adminView{target: target, sshPort: sshPort}
-	app.devices = deviceView{}
+	if !app.resetAdminTarget(target, sshPort) {
+		return
+	}
+	setText(app.controls[idServerOutput], "")
 	app.setDeviceList(nil, "")
 	app.setRulePackages(nil, "")
+	if app.page == invitationPage {
+		app.resetInvitationForm()
+		app.showPageControls()
+		app.layout()
+	}
 	app.render()
 }
 
-func (app *application) enableTarget(enabled bool) {
-	enable(app.controls[idVPSTarget], enabled)
-	enable(app.controls[idAdminSSHPort], enabled)
+func (app *application) resetAdminTarget(target, sshPort string) bool {
+	if app.admin.target == target && app.admin.sshPort == sshPort {
+		return false
+	}
+	app.admin = adminView{target: target, sshPort: sshPort}
+	app.devices = deviceView{}
+	return true
+}
+
+func (page appPage) adminSection() appPage {
+	switch page {
+	case serverPage, serverSetupPage:
+		return serverPage
+	case devicesPage, invitationPage:
+		return devicesPage
+	case rulesPage:
+		return rulesPage
+	default:
+		return connectionPage
+	}
+}
+
+func adminTargetLabel(opts setup.SSHOptions) string {
+	label := "VPS  " + opts.Destination
+	if opts.SSHPort != 0 {
+		label += " · SSH " + strconv.Itoa(opts.SSHPort)
+	}
+	return label
+}
+
+func (app *application) renderAdminHeader(idle bool) {
+	for _, id := range []int{idVPSTarget, idAdminSSHPort, idNavServer, idNavDevices, idNavRules} {
+		enable(app.controls[id], idle)
+	}
+	label := "VPS не выбран"
+	if opts, ok := app.admin.options(); ok {
+		label = adminTargetLabel(opts)
+	} else if app.admin.target != "" {
+		label = "Проверьте адрес VPS и SSH-порт"
+	}
+	setText(app.controls[idAdminTargetSummary], label)
 }
 
 func (app *application) showAdminControls() {
-	hasTarget := app.page == devicesPage || app.page == serverPage || app.page == serverSetupPage || app.page == rulesPage
-	showControl(app.controls[idVPSTarget], hasTarget)
-	showControl(app.controls[idAdminSSHPort], hasTarget)
+	inAdmin := app.page.adminSection() != connectionPage
+	for _, id := range []int{idVPSTarget, idAdminSSHPort, idAdminTargetSummary, idNavServer, idNavDevices, idNavRules} {
+		showControl(app.controls[id], inAdmin)
+	}
 	for id := idServerStatus; id <= idSetupOpen; id++ {
 		showControl(app.controls[id], app.page == serverPage)
 	}
@@ -91,7 +140,7 @@ func (app *application) showAdminControls() {
 
 func (app *application) adminCommand(id int) {
 	switch id {
-	case idNavServer, idSetupBack:
+	case idNavAdmin, idNavServer, idSetupBack:
 		previous := app.page
 		app.switchPage(serverPage)
 		if previous != serverPage && app.admin.canConnect() && app.admin.serverOutput == "" {
@@ -124,13 +173,16 @@ func (app *application) adminCommand(id int) {
 	}
 }
 
-func (app *application) confirmAdmin(message string) bool {
-	message += "\r\n\r\nVPS  " + app.admin.target
-	if port := strings.TrimSpace(app.admin.sshPort); port != "" {
-		message += " · SSH " + port
-	}
-	result, _, _ := winMessageBox.Call(app.hwnd, uintptr(unsafe.Pointer(wide(message))), uintptr(unsafe.Pointer(wide("AdaptiveVPN"))), 0x134)
-	return result == 6 // IDYES
+func adminConfirmation(opts setup.SSHOptions, action, consequences string) string {
+	return action + "\r\n\r\n" + adminTargetLabel(opts) + "\r\n\r\n" + consequences
+}
+
+func (app *application) confirmAdmin(opts setup.SSHOptions, action, consequences string) bool {
+	message := adminConfirmation(opts, action, consequences)
+	const confirmStyle = 0x134 // MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2
+	result, _, _ := winMessageBox.Call(app.hwnd, uintptr(unsafe.Pointer(wide(message))), uintptr(unsafe.Pointer(wide("Управление сервером"))), confirmStyle)
+	current, ok := app.admin.options()
+	return result == 6 && ok && current == opts && app.operation == 0 // IDYES
 }
 
 func (app *application) installServer() {
@@ -144,7 +196,7 @@ func (app *application) installServer() {
 		app.renderAdmin()
 		return
 	}
-	if !app.confirmAdmin(fmt.Sprintf("Установить AdaptiveVPN на VPS? VPN будет принимать подключения на UDP-порту %d.", vpnPort)) {
+	if !app.confirmAdmin(opts, "Установить AdaptiveVPN на VPS?", fmt.Sprintf("VPN будет принимать подключения на UDP-порту %d.", vpnPort)) {
 		return
 	}
 	dir, process, err := setup.StartDesktopInstall(opts.Destination, opts.SSHPort, vpnPort)
@@ -165,7 +217,7 @@ func (app *application) serverCommand(id int) {
 	if !ok {
 		return
 	}
-	var action, confirm, version string
+	var action, confirm, consequences, version string
 	switch id {
 	case idServerStatus:
 		action = "status"
@@ -174,9 +226,9 @@ func (app *application) serverCommand(id int) {
 	case idServerStart:
 		action = "start"
 	case idServerStop:
-		action, confirm = "stop", "Остановить VPN-сервер? Подключённые устройства потеряют связь с ним."
+		action, confirm, consequences = "stop", "Остановить VPN-сервер?", "Подключённые устройства потеряют связь с ним."
 	case idServerRestart:
-		action, confirm = "restart", "Перезапустить VPN-сервер? Активные соединения могут временно прерваться."
+		action, confirm, consequences = "restart", "Перезапустить VPN-сервер?", "Активные соединения могут временно прерваться."
 	case idServerUpdate:
 		version = strings.TrimSpace(windowText(app.controls[idServerVersion]))
 		if version == "" {
@@ -184,13 +236,13 @@ func (app *application) serverCommand(id int) {
 			app.renderAdmin()
 			return
 		}
-		action, confirm = "update", "Обновить сервер до версии «"+version+"»? Активные соединения могут временно прерваться."
+		action, confirm, consequences = "update", "Обновить сервер до версии «"+version+"»?", "Активные соединения могут временно прерваться."
 	case idServerInvites:
-		confirm = "Включить регистрацию по приглашениям с пулом 10.73.1.0/29 и DNS 9.9.9.9? Сервер может перезапуститься."
+		confirm, consequences = "Включить регистрацию по приглашениям?", "Будут использованы пул 10.73.1.0/29 и DNS 9.9.9.9. Сервер может перезапуститься."
 	case idServerUninstall:
-		action, confirm = "uninstall", "Удалить VPN-сервер с этого VPS? Сеансы завершатся. Путь к резервной копии появится в выводе сервера."
+		action, confirm, consequences = "uninstall", "Удалить VPN-сервер с этого VPS?", "Сеансы завершатся. Путь к резервной копии появится в выводе сервера."
 	}
-	if confirm != "" && !app.confirmAdmin(confirm) {
+	if confirm != "" && !app.confirmAdmin(opts, confirm, consequences) {
 		return
 	}
 	app.admin.notice = ""
@@ -342,7 +394,6 @@ func (app *application) setRulePackages(packages []string, selected string) {
 func (app *application) renderAdmin() {
 	idle := app.operation == 0
 	ready := app.admin.canConnect()
-	app.enableTarget(idle)
 	switch app.page {
 	case serverPage:
 		for id := idServerStatus; id <= idServerUninstall; id++ {

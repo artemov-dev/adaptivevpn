@@ -68,14 +68,16 @@ func ImportProfile(ctx context.Context, link string) (string, error) {
 	return enrollment.Import(ctx, link, filepath.Join(folder, "AdaptiveVPN", "Profiles"))
 }
 
+var ErrInvalidProfile = errors.New("could not read the client profile")
+
 func Connect(ctx context.Context, profile string) (Reply, error) {
 	absolute, err := filepath.Abs(profile)
 	if err != nil {
-		return Reply{}, err
+		return Reply{}, fmt.Errorf("%w: %w", ErrInvalidProfile, err)
 	}
 	material, err := config.ReadClientMaterial(absolute)
 	if err != nil {
-		return Reply{}, err
+		return Reply{}, fmt.Errorf("%w: %w", ErrInvalidProfile, err)
 	}
 	return Call(ctx, Request{Action: "connect", Profile: absolute, Material: &material})
 }

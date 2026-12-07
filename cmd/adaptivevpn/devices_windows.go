@@ -24,6 +24,8 @@ const (
 	serverPage
 	serverSetupPage
 	rulesPage
+	settingsPage
+	profilePage
 )
 
 const (
@@ -57,18 +59,27 @@ func (app *application) switchPage(page appPage) {
 		app.devices.invitation = nil
 	}
 	app.page = page
+	app.scroll.offset, app.scroll.wheelRemainder = 0, 0
 	app.showPageControls()
 	app.layout()
 	app.render()
 	winInvalidate.Call(app.controls[idNavConnection], 0, 1)
+	winInvalidate.Call(app.controls[idNavAdmin], 0, 1)
 	winInvalidate.Call(app.controls[idNavDevices], 0, 1)
 	winInvalidate.Call(app.controls[idNavServer], 0, 1)
 	winInvalidate.Call(app.controls[idNavRules], 0, 1)
+	winInvalidate.Call(app.controls[idNavSettings], 0, 1)
 }
 
 func (app *application) showPageControls() {
-	for id := idConnect; id <= idProfile; id++ {
+	for _, id := range []int{idConnect, idDiagnostic, idState, idNotice, idProfile, idProfileDetails, idConnectionWarning, idConnectionNotice, idCheckService, idDiagnosticText, idRunDiagnostic} {
 		showControl(app.controls[id], app.page == connectionPage)
+	}
+	for _, id := range []int{idAutoConnect, idAutoConnectNotice} {
+		showControl(app.controls[id], app.page == settingsPage)
+	}
+	for _, id := range []int{idProfilePath, idChangeProfile, idProfileDetailsNotice} {
+		showControl(app.controls[id], app.page == profilePage)
 	}
 	for id := idDeviceRefresh; id <= idDevicesNotice; id++ {
 		showControl(app.controls[id], app.page == devicesPage && (id != idDeviceList || len(app.devices.list) != 0))
@@ -136,9 +147,8 @@ func (app *application) revokeDevice() {
 	if !selected || device.Revoked || !ok || !app.devices.loaded {
 		return
 	}
-	prompt := fmt.Sprintf("Отозвать доступ устройства «%s» (%s) на VPS %s?\r\n\r\nЕсли VPN на этом устройстве подключён, его сеанс завершится.", device.Name, device.IPv4, opts.Destination)
-	answer, _, _ := winMessageBox.Call(app.hwnd, uintptr(unsafe.Pointer(wide(prompt))), uintptr(unsafe.Pointer(wide("Отзыв доступа"))), 0x134)
-	if answer != 6 { // IDYES
+	action := fmt.Sprintf("Отозвать доступ устройства «%s» (%s)?", device.Name, device.IPv4)
+	if !app.confirmAdmin(opts, action, "Если VPN на этом устройстве подключён, его сеанс завершится.") {
 		return
 	}
 	app.devices.notice = ""
@@ -152,12 +162,16 @@ func (app *application) openInvitation() {
 	if !app.admin.canConnect() {
 		return
 	}
-	setText(app.controls[idInviteName], "")
-	setText(app.controls[idInviteTTL], strconv.Itoa(int(enrollment.DefaultTTL/time.Minute)))
+	app.resetInvitationForm()
 	app.devices.invitation = nil
 	app.devices.inviteNotice = ""
 	app.switchPage(invitationPage)
 	winSetFocus.Call(app.controls[idInviteName])
+}
+
+func (app *application) resetInvitationForm() {
+	setText(app.controls[idInviteName], "")
+	setText(app.controls[idInviteTTL], strconv.Itoa(int(enrollment.DefaultTTL/time.Minute)))
 }
 
 var errInvitationQR = errors.New("the invitation does not fit in a QR code")
@@ -288,7 +302,6 @@ func (app *application) renderDevices() {
 		}
 	}
 	setText(app.controls[idDevicesNotice], notice)
-	app.enableTarget(idle)
 	enable(app.controls[idDeviceRefresh], idle && targetSet)
 	enable(app.controls[idInviteOpen], idle && targetSet)
 	enable(app.controls[idDeviceList], idle)

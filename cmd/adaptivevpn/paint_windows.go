@@ -10,24 +10,6 @@ import (
 	"unsafe"
 )
 
-// Colors are COLORREF values (BGR). The palette comes from the Android resources.
-const (
-	backgroundColor = 0x22140B
-	sidebarColor    = 0x291A10
-	surfaceColor    = 0x332012
-	outlineColor    = 0x654D35
-	fieldColor      = 0x2B1A0E
-	mintColor       = 0xC3E876
-	mintDownColor   = 0xA9CE58
-	onMintColor     = 0x1F2509
-	textColor       = 0xFAF6F1
-	mutedColor      = 0xD1C0AB
-	disabledColor   = 0xAA9782
-	activeColor     = 0x493625
-	haloColor       = 0x443425
-	haloOuterColor  = 0x3D2B1A
-)
-
 var (
 	winBeginPaint    = user32.NewProc("BeginPaint")
 	winEndPaint      = user32.NewProc("EndPaint")
@@ -52,7 +34,13 @@ var (
 	gdiBlit          = gdi32.NewProc("BitBlt")
 	gdiDIB           = gdi32.NewProc("StretchDIBits")
 	gdiStretchMode   = gdi32.NewProc("SetStretchBltMode")
+	gdiSave          = gdi32.NewProc("SaveDC")
+	gdiRestore       = gdi32.NewProc("RestoreDC")
+	gdiClipRect      = gdi32.NewProc("IntersectClipRect")
+	gdiViewport      = gdi32.NewProc("SetViewportOrgEx")
 )
+
+const noOutline = ^uintptr(0)
 
 //go:embed shield.png
 var shieldPNG []byte
@@ -86,9 +74,8 @@ type dibHeader struct {
 }
 
 type shieldBitmap struct {
-	image         image.Image
-	hero, sidebar []byte
-	header        dibHeader
+	image  image.Image
+	header dibHeader
 }
 
 func newFonts(dpi int) windowFonts {
@@ -120,9 +107,13 @@ func loadShield() shieldBitmap {
 	}
 	bounds := logo.Bounds()
 	return shieldBitmap{
-		image: logo, hero: compositeBGRA(logo, haloColor), sidebar: compositeBGRA(logo, haloOuterColor),
+		image:  logo,
 		header: dibHeader{size: 40, width: int32(bounds.Dx()), height: -int32(bounds.Dy()), planes: 1, bitCount: 32},
 	}
+}
+
+func blendShieldByte(pixel, background byte) byte {
+	return byte((int(pixel) + int(background)) / 2)
 }
 
 func compositeBGRA(logo image.Image, background uint32) []byte {
@@ -191,32 +182,96 @@ func (app *application) paint() {
 }
 
 func (app *application) paintSurface(dc uintptr, client rect) {
-	fillRect(dc, client, backgroundColor)
-	fillRect(dc, rect{0, 0, int32(app.px(sidebarWidth)), client.bottom}, sidebarColor)
-	fillRect(dc, rect{int32(app.px(sidebarWidth - 1)), 0, int32(app.px(sidebarWidth)), client.bottom}, outlineColor)
-	drawShape(dc, app.bounds(20, 25, 55, 62), app.px(12), haloOuterColor, 0, false)
-	app.drawShield(dc, 28, 33, 19, 22, shield.sidebar)
-	drawText(dc, app.bounds(65, 24, 178, 62), "AdaptiveVPN", app.fonts.subhead, textColor, 0x24)
+	fillRect(dc, client, app.colors.background)
+	fillRect(dc, rect{0, 0, int32(app.px(sidebarWidth)), client.bottom}, app.colors.sidebar)
+	fillRect(dc, rect{int32(app.px(sidebarWidth - 1)), 0, int32(app.px(sidebarWidth)), client.bottom}, app.colors.outline)
+	drawShape(dc, app.bounds(20, 25, 55, 62), app.px(12), app.colors.haloOuter, noOutline, false)
+	app.drawShield(dc, 28, 33, 19, 22, app.logos.sidebar)
+	drawText(dc, app.bounds(65, 24, 178, 62), "AdaptiveVPN", app.fonts.subhead, app.colors.text, 0x24)
 	left := sidebarWidth + mainPadding
 	right := app.clientWidth() - mainPadding
-	if app.page == devicesPage || app.page == invitationPage {
-		app.paintDevices(dc, left, right, int(client.bottom)*96/app.dpi)
-		return
+	saved, _, _ := gdiSave.Call(dc)
+	if saved != 0 {
+		defer gdiRestore.Call(dc, saved)
+		gdiClipRect.Call(dc, uintptr(app.px(sidebarWidth)), 0, uintptr(int(client.right)-app.scroll.width), uintptr(client.bottom))
+		gdiViewport.Call(dc, 0, uintptr(-app.scroll.offset), 0)
 	}
-	if app.page != connectionPage {
+	if app.page.adminSection() != connectionPage {
+		app.paintAdminHeader(dc, left, right)
+	}
+	switch app.page {
+	case devicesPage, invitationPage:
+		app.paintDevices(dc, left, right, max(app.contentHeight(), int(client.bottom)*96/app.dpi))
+		return
+	case serverPage, serverSetupPage, rulesPage:
 		app.paintAdmin(dc, left, right)
 		return
+	case settingsPage:
+		drawText(dc, app.bounds(left, 24, right, 76), "Настройки", app.fonts.title, app.colors.text, 0x24)
+		drawShape(dc, app.bounds(left, 92, right, 212), app.px(18), app.colors.surface, app.colors.outline, false)
+		return
+	case profilePage:
+		drawText(dc, app.bounds(left, 24, right, 76), "Детали профиля", app.fonts.title, app.colors.text, 0x24)
+		drawShape(dc, app.bounds(left, 92, right, 278), app.px(18), app.colors.surface, app.colors.outline, false)
+		drawText(dc, app.bounds(left+24, 136, right-24, 168), "Путь к файлу профиля", app.fonts.subhead, app.colors.text, 0x24)
+		app.paintField(dc, left+24, 170, right-24, 210)
+		return
 	}
-	drawText(dc, app.bounds(left, 24, right, 76), "Подключение", app.fonts.title, textColor, 0x24)
-	drawShape(dc, app.bounds(left, 92, right, 304), app.px(20), surfaceColor, outlineColor, false)
-	drawShape(dc, app.bounds(right-180, 118, right-31, 267), 0, haloOuterColor, 0, true)
-	drawShape(dc, app.bounds(right-166, 132, right-45, 253), 0, haloColor, 0, true)
-	app.drawShield(dc, right-133, 161, 54, 62, shield.hero)
-	drawShape(dc, app.bounds(left, 320, right, 405), app.px(18), surfaceColor, outlineColor, false)
-	drawText(dc, app.bounds(left+24, 333, right-158, 364), "Профиль", app.fonts.subhead, textColor, 0x24)
-	drawShape(dc, app.bounds(left, 420, right, 526), app.px(18), surfaceColor, outlineColor, false)
-	drawText(dc, app.bounds(left+24, 429, right-24, 460), "Приглашение", app.fonts.subhead, textColor, 0x24)
-	drawShape(dc, app.bounds(left+24, 466, right-211, 506), app.px(10), fieldColor, outlineColor, false)
+	app.paintConnection(dc, left, right)
+}
+
+func (view connectionView) marker(colors palette) (uintptr, string) {
+	switch view.visual {
+	case visualConnected:
+		return colors.mint, "✓"
+	case visualReconnect:
+		return colors.warning, "↻"
+	case visualWorking:
+		return colors.muted, "…"
+	case visualError:
+		return colors.error, "!"
+	default:
+		return colors.muted, "–"
+	}
+}
+
+func (app *application) paintConnection(dc uintptr, left, right int) {
+	view := app.connectionView()
+	accent, symbol := view.marker(app.colors)
+	ink := app.colors.onMint
+	if app.colors.contrast {
+		accent = app.colors.mint
+	} else if !app.colors.dark && view.visual != visualConnected {
+		ink = app.colors.surface
+	}
+	drawText(dc, app.bounds(left, 24, right, 76), "Подключение", app.fonts.title, app.colors.text, 0x24)
+	drawShape(dc, app.bounds(left, 92, right, connectionCardBottom), app.px(20), app.colors.surface, app.colors.outline, false)
+	if right-left >= 475 {
+		drawShape(dc, app.bounds(right-180, 108, right-31, 257), 0, app.colors.haloOuter, accent, true)
+		drawShape(dc, app.bounds(right-166, 122, right-45, 243), 0, app.colors.halo, noOutline, true)
+		logo := app.logos.dimHero
+		if view.visual == visualConnected || view.visual == visualReconnect {
+			logo = app.logos.hero
+		}
+		app.drawShield(dc, right-133, 151, 54, 62, logo)
+	}
+	marker := app.bounds(left+24, 113, left+44, 133)
+	drawShape(dc, marker, 0, accent, noOutline, true)
+	drawText(dc, marker, symbol, app.fonts.button, ink, 0x25)
+	if view.busy() {
+		drawShape(dc, app.bounds(left+24, 251, left+156, 257), app.px(6), app.colors.surface, app.colors.outline, false)
+		start := left + 24 + app.progressFrame*14
+		drawShape(dc, app.bounds(start, 251, start+34, 257), app.px(6), accent, noOutline, false)
+	}
+	if app.shownProfile() != "" {
+		drawShape(dc, app.bounds(left, profileCardTop, right, profileCardBottom), app.px(18), app.colors.surface, app.colors.outline, false)
+		drawText(dc, app.bounds(left+24, profileCardTop+7, right-170, profileCardTop+38), "Профиль", app.fonts.subhead, app.colors.text, 0x24)
+	}
+	if app.diagnosticsOpen {
+		top := app.diagnosticsTop()
+		drawShape(dc, app.bounds(left, top, right, top+diagnosticHeight), app.px(18), app.colors.surface, app.colors.outline, false)
+		app.paintField(dc, left+24, top+14, right-24, top+92)
+	}
 }
 
 func (app *application) bounds(left, top, right, bottom int) rect {
@@ -234,65 +289,68 @@ func (app *application) drawShield(dc uintptr, x, y, width, height int, pixels [
 }
 
 func (app *application) paintButton(item *drawItem) {
-	var bg, fg, outline uintptr = surfaceColor, textColor, outlineColor
-	background := uintptr(surfaceColor)
+	var bg, fg, outline uintptr = app.colors.surface, app.colors.text, app.colors.outline
+	background := uintptr(app.colors.surface)
+	sidebarNav := item.id == idNavConnection || item.id == idNavAdmin || item.id == idNavSettings
 	switch item.id {
-	case idAutoConnect:
-		background = backgroundColor
-	case idDiagnostic, idNavConnection, idNavDevices, idNavServer, idNavRules:
-		background = sidebarColor
+	case idDiagnostic, idNavConnection, idNavAdmin, idNavSettings:
+		background = app.colors.sidebar
+	case idNavDevices, idNavServer, idNavRules:
+		background = app.colors.background
 	}
 	fillRect(item.dc, item.bounds, background)
 	if item.id == idConnect || item.id == idInviteCreate || item.id == idInviteOpen || item.id == idSetupStart || item.id == idSetupOpen {
-		bg, fg, outline = mintColor, onMintColor, mintColor
+		bg, fg, outline = app.colors.mint, app.colors.onMint, app.colors.mint
 		if item.state&1 != 0 {
-			bg = mintDownColor
+			bg = app.colors.mintDown
 		}
 	} else if item.state&1 != 0 {
-		bg = activeColor
+		bg, fg = app.colors.active, app.colors.activeText
 	}
-	if item.id == idServerUninstall && item.state&4 == 0 {
-		fg = 0xA2A2F6
+	if item.id == idServerUninstall && item.state&5 == 0 {
+		fg = app.colors.error
 	}
 	if item.state&4 != 0 {
-		bg, fg, outline = surfaceColor, disabledColor, outlineColor
+		bg, fg, outline = app.colors.surface, app.colors.disabled, app.colors.outline
 	}
-	selectedNav := item.id == idNavConnection && app.page == connectionPage ||
-		item.id == idNavDevices && (app.page == devicesPage || app.page == invitationPage) ||
-		item.id == idNavServer && (app.page == serverPage || app.page == serverSetupPage) ||
-		item.id == idNavRules && app.page == rulesPage
+	section := app.page.adminSection()
+	selectedNav := item.id == idNavConnection && (app.page == connectionPage || app.page == profilePage) ||
+		item.id == idNavAdmin && section != connectionPage ||
+		item.id == idNavDevices && section == devicesPage ||
+		item.id == idNavServer && section == serverPage ||
+		item.id == idNavRules && section == rulesPage ||
+		item.id == idNavSettings && app.page == settingsPage
 	if selectedNav {
-		bg, fg, outline = activeColor, mintColor, 0
+		bg, fg, outline = app.colors.active, app.colors.accentText, noOutline
 	}
 	drawShape(item.dc, item.bounds, app.px(12), bg, outline, false)
 	label := windowText(item.hwnd)
 	bounds := item.bounds
 	options := uintptr(0x25) // Single line, centered vertically and horizontally.
-	if item.id == idNavConnection || item.id == idNavDevices || item.id == idNavServer || item.id == idNavRules {
+	if sidebarNav {
 		bounds.left += int32(app.px(14))
 		options = 0x24
-		if selectedNav {
-			fillRect(item.dc, app.bounds(0, 11, 3, 29), mintColor)
+		if item.id == idNavAdmin {
+			label = "Управление\nсервером"
+			bounds.top += int32(app.px(6))
+			options = 0x10 // DT_WORDBREAK
 		}
-	}
-	if item.id == idAutoConnect {
-		bounds.left += int32(app.px(54))
-		options = 0x24
-		box := rect{int32(app.px(23)), int32(app.px(18)), int32(app.px(41)), int32(app.px(36))}
-		drawShape(item.dc, box, app.px(5), fieldColor, outlineColor, false)
-		if app.autoConnect {
-			drawShape(item.dc, box, app.px(5), mintColor, 0, false)
-			drawText(item.dc, box, "✓", app.fonts.button, onMintColor, 0x25)
+		if selectedNav {
+			middle := (item.bounds.top + item.bounds.bottom) / 2
+			fillRect(item.dc, rect{item.bounds.left, middle - int32(app.px(9)), item.bounds.left + int32(app.px(3)), middle + int32(app.px(9))}, app.colors.accentText)
 		}
 	}
 	drawText(item.dc, bounds, label, app.fonts.button, fg, options)
 	if item.state&0x10 != 0 {
-		focus := item.bounds
-		inset := int32(app.px(3))
-		focus.left, focus.top = focus.left+inset, focus.top+inset
-		focus.right, focus.bottom = focus.right-inset, focus.bottom-inset
-		winDrawFocusRect.Call(item.dc, uintptr(unsafe.Pointer(&focus)))
+		app.drawFocus(item.dc, item.bounds)
 	}
+}
+
+func (app *application) drawFocus(dc uintptr, bounds rect) {
+	inset := int32(app.px(3))
+	bounds.left, bounds.top = bounds.left+inset, bounds.top+inset
+	bounds.right, bounds.bottom = bounds.right-inset, bounds.bottom-inset
+	winDrawFocusRect.Call(dc, uintptr(unsafe.Pointer(&bounds)))
 }
 
 func fillRect(dc uintptr, bounds rect, color uintptr) {
@@ -302,8 +360,8 @@ func fillRect(dc uintptr, bounds rect, color uintptr) {
 }
 
 func drawShape(dc uintptr, bounds rect, radius int, fill, outline uintptr, ellipse bool) {
-	if outline != 0 {
-		drawShape(dc, bounds, radius, outline, 0, ellipse)
+	if outline != noOutline {
+		drawShape(dc, bounds, radius, outline, noOutline, ellipse)
 		bounds.left++
 		bounds.top++
 		bounds.right--
@@ -332,29 +390,31 @@ func drawText(dc uintptr, bounds rect, label string, font, color, flags uintptr)
 }
 
 func (app *application) controlColors(dc, hwnd uintptr) uintptr {
-	color := uintptr(mutedColor)
-	if hwnd == app.controls[idState] {
-		color = textColor
+	color := uintptr(app.colors.muted)
+	if hwnd == app.controls[idState] || hwnd == app.controls[idAutoConnect] || hwnd == app.controls[idAdminTargetSummary] {
+		color = app.colors.text
+	}
+	if hwnd == app.controls[idConnectionWarning] {
+		color = app.colors.warning
+	}
+	if hwnd == app.controls[idConnectionNotice] && app.currentIssue() != noVPNIssue {
+		color = app.colors.error
 	}
 	gdiBgMode.Call(dc, 2)
 	gdiTextColor.Call(dc, color)
-	if hwnd == app.controls[idServerOutput] {
-		return editColors(dc)
+	if hwnd == app.controls[idServerOutput] || hwnd == app.controls[idProfilePath] || hwnd == app.controls[idDiagnosticText] {
+		return app.editColors(dc)
 	}
 	if hwnd == app.controls[idDevicesNotice] || hwnd == app.controls[idServerNotice] || hwnd == app.controls[idRulesNotice] {
-		gdiBgColor.Call(dc, backgroundColor)
-		return backgroundBrush
+		gdiBgColor.Call(dc, app.colors.background)
+		return app.brushes.background
 	}
-	gdiBgColor.Call(dc, surfaceColor)
-	return surfaceBrush
+	gdiBgColor.Call(dc, app.colors.surface)
+	return app.brushes.surface
 }
 
-var editBrush, _, _ = gdiCreateBrush.Call(fieldColor)
-var surfaceBrush, _, _ = gdiCreateBrush.Call(surfaceColor)
-var backgroundBrush, _, _ = gdiCreateBrush.Call(backgroundColor)
-
-func editColors(dc uintptr) uintptr {
-	gdiTextColor.Call(dc, textColor)
-	gdiBgColor.Call(dc, fieldColor)
-	return editBrush
+func (app *application) editColors(dc uintptr) uintptr {
+	gdiTextColor.Call(dc, app.colors.text)
+	gdiBgColor.Call(dc, app.colors.field)
+	return app.brushes.field
 }

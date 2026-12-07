@@ -1,78 +1,19 @@
 package main
 
-import (
-	"encoding/binary"
+import "adaptivevpn/internal/windialog"
 
-	"golang.org/x/sys/windows"
-)
-
-const (
-	wsChild       = 0x40000000
-	wsVisible     = 0x10000000
-	wsTabStop     = 0x00010000
-	wsExEditEdge  = 0x00000200
-	esAutoHScroll = 0x0080
-	esNumber      = 0x2000
-	buttonClass   = 0x0080
-	editClass     = 0x0081
-	staticClass   = 0x0082
-)
-
-// Dimensions are dialog units, scaled by Windows for the dialog font.
 func setupDialog() []byte {
-	const dialogStyle = 0x80c808c0 // WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_CENTER | DS_SETFONT | DS_MODALFRAME
-	items := []dialogItem{
-		{0xffff, staticClass, 0, 0, 12, 12, 272, 9, "SSH-алиас или user@адрес"},
-		{idSSHTarget, editClass, wsExEditEdge, wsTabStop | esAutoHScroll, 12, 24, 272, 14, ""},
-		{0xffff, staticClass, 0, 0, 12, 47, 124, 9, "SSH-порт (пусто — из SSH)"},
-		{0xffff, staticClass, 0, 0, 154, 47, 130, 9, "UDP-порт VPN"},
-		{idSSHPort, editClass, wsExEditEdge, wsTabStop | esNumber, 12, 59, 130, 14, ""},
-		{idVPNPort, editClass, wsExEditEdge, wsTabStop | esNumber, 154, 59, 130, 14, ""},
-		{0xffff, staticClass, 0, 0, 12, 83, 272, 24, "Если OpenSSH запросит подтверждение, сверьте отпечаток ключа хоста. Пароль вводится в окне SSH."},
-		{idStatus, staticClass, 0, 0, 12, 111, 272, 28, "Профиль сохранится в каталоге текущего пользователя Windows."},
-		{idOK, buttonClass, 0, wsTabStop | 1, 12, 149, 75, 15, "Установить"},
-		{idProfile, buttonClass, 0, wsTabStop, 94, 149, 107, 15, "Открыть папку профиля"},
-		{idCancel, buttonClass, 0, wsTabStop, 210, 149, 74, 15, "Закрыть"},
-	}
-	var template dialogTemplate
-	template.dword(dialogStyle)
-	template.dword(0)
-	template.words(uint16(len(items)), 0, 0, 296, 175, 0, 0)
-	template.string("AdaptiveVPN — Настроить VPS")
-	template.words(9)
-	template.string("Segoe UI")
-	for _, item := range items {
-		if len(template)%4 != 0 {
-			template.words(0)
-		}
-		template.dword(wsChild | wsVisible | item.style)
-		template.dword(item.extended)
-		template.words(item.x, item.y, item.width, item.height, item.id, 0xffff, item.class)
-		template.string(item.text)
-		template.words(0)
-	}
-	return template
-}
-
-type dialogItem struct {
-	id, class           uint16
-	extended, style     uint32
-	x, y, width, height uint16
-	text                string
-}
-
-type dialogTemplate []byte
-
-func (t *dialogTemplate) dword(value uint32) {
-	*t = binary.LittleEndian.AppendUint32(*t, value)
-}
-
-func (t *dialogTemplate) words(values ...uint16) {
-	for _, value := range values {
-		*t = binary.LittleEndian.AppendUint16(*t, value)
-	}
-}
-
-func (t *dialogTemplate) string(value string) {
-	t.words(windows.StringToUTF16(value)...)
+	return windialog.Template("AdaptiveVPN — Настроить VPS", 296, 175, []windialog.Item{
+		{ID: 0xffff, Class: windialog.Static, X: 12, Y: 12, Width: 272, Height: 9, Text: "SSH-алиас или user@адрес"},
+		{ID: idSSHTarget, Class: windialog.Edit, Extended: windialog.EditEdge, Style: windialog.TabStop | windialog.AutoScroll, X: 12, Y: 24, Width: 272, Height: 14},
+		{ID: 0xffff, Class: windialog.Static, X: 12, Y: 47, Width: 124, Height: 9, Text: "SSH-порт (пусто — из SSH)"},
+		{ID: 0xffff, Class: windialog.Static, X: 154, Y: 47, Width: 130, Height: 9, Text: "UDP-порт VPN"},
+		{ID: idSSHPort, Class: windialog.Edit, Extended: windialog.EditEdge, Style: windialog.TabStop | 0x2000, X: 12, Y: 59, Width: 130, Height: 14},
+		{ID: idVPNPort, Class: windialog.Edit, Extended: windialog.EditEdge, Style: windialog.TabStop | 0x2000, X: 154, Y: 59, Width: 130, Height: 14},
+		{ID: 0xffff, Class: windialog.Static, X: 12, Y: 83, Width: 272, Height: 24, Text: "Если OpenSSH запросит подтверждение, сверьте отпечаток ключа хоста. Пароль вводится в окне SSH."},
+		{ID: idStatus, Class: windialog.Static, X: 12, Y: 111, Width: 272, Height: 28, Text: "Профиль сохранится в каталоге текущего пользователя Windows."},
+		{ID: idOK, Class: windialog.Button, Style: windialog.TabStop | 1, X: 12, Y: 149, Width: 75, Height: 15, Text: "Установить"},
+		{ID: idProfile, Class: windialog.Button, Style: windialog.TabStop, X: 94, Y: 149, Width: 107, Height: 15, Text: "Открыть папку профиля"},
+		{ID: idCancel, Class: windialog.Button, Style: windialog.TabStop, X: 210, Y: 149, Width: 74, Height: 15, Text: "Закрыть"},
+	})
 }

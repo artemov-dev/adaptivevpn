@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"adaptivevpn/internal/vpncontrol"
+	"adaptivevpn/internal/wininstall"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -31,6 +32,9 @@ func startupCommand() (string, error) {
 }
 
 func autoConnectEnabled() (bool, error) {
+	if wininstall.IsInstalledExecutable() {
+		return wininstall.AutoConnectEnabled()
+	}
 	key, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
 	if errors.Is(err, registry.ErrNotExist) {
 		return false, nil
@@ -51,6 +55,9 @@ func autoConnectEnabled() (bool, error) {
 }
 
 func setAutoConnect(enabled bool) error {
+	if wininstall.IsInstalledExecutable() {
+		return wininstall.SetAutoConnect(enabled)
+	}
 	if enabled {
 		command, err := startupCommand()
 		if err != nil {
