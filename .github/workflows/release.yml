@@ -185,7 +185,7 @@ jobs:
       - name: Verify MSI checksums and generate the release checksum file
         working-directory: release-assets
         run: |
-          sha256sum --check --strict SHA256SUMS-windows-msi
+          sed 's/\r$//' SHA256SUMS-windows-msi | sha256sum --check --strict -
           sha256sum AdaptiveVPN-windows-{amd64,arm64}.msi \
             avp-linux-{amd64,arm64}.tar.gz avp-windows-{amd64,arm64}.zip > SHA256SUMS
           sha256sum --check --strict SHA256SUMS
