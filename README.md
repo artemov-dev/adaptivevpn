@@ -1,8 +1,31 @@
 # AdaptiveVPN
 
-VPN для собственного VPS. Windows и Android могут направлять трафик к подсетям из списка RU напрямую. На Android пользователь и администратор VPS могут исключать из VPN отдельные приложения.
+**VPN на вашем VPS для Windows, Android и Linux.** Управляйте подключениями и правилами из окна Windows или через `avp-admin`.
 
-[Выпуск v0.1.15](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.15) · [APK Android v0.1.15](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-Android-v0.1.15.apk) · [Журнал изменений](CHANGELOG.md)
+[Скачать Windows x64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-windows-amd64.msi) · [Windows ARM64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-windows-arm64.msi) · [Android APK](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-Android-v0.1.15.apk) · [Linux и все файлы v0.1.15](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.15)
+
+## Преимущества
+
+- **Раздельная маршрутизация.** На Windows и Android можно оставить прямой выход к IPv4-подсетям из списка RU. На Android можно целиком исключить отдельные приложения из VPN. [Как применяются правила](docs/ARCHITECTURE.md#маршрутизация)
+- **Доступ для каждого устройства.** Приглашение можно передать ссылкой или QR-кодом. У каждого устройства свой сертификат, поэтому доступ можно отозвать отдельно. [Регистрация и отзыв доступа](docs/DEPLOYMENT.md#включение-регистрации-через-avp-admin)
+- **Восстановление после сбоя сети.** Windows и Android автоматически пробуют восстановить туннель. Android может перенести действующее подключение между Wi‑Fi и мобильной сетью, если новый путь доступен. [Как восстанавливается связь](docs/CLIENTS.md#переподключение-в-windows-и-android)
+- **Стандартные протоколы.** Туннель использует CONNECT-IP поверх HTTP/3, а клиент и сервер проверяют сертификаты друг друга по TLS 1.3. [Протокол](docs/PROTOCOL.md) · [Модель угроз](docs/THREAT_MODEL.md)
+
+Если AdaptiveVPN пригодился, нажмите **Star** вверху страницы GitHub.
+
+## Как выглядит
+
+<table>
+  <thead><tr><th>Windows</th><th>Android</th></tr></thead>
+  <tbody><tr>
+    <td valign="top"><a href="docs/images/windows-connection.png"><img src="docs/images/windows-connection.png" width="560" alt="Окно AdaptiveVPN для Windows с кнопкой подключения и деталями профиля"></a></td>
+    <td valign="top"><a href="docs/images/android-add-connection.png"><img src="docs/images/android-add-connection.png" width="193" alt="Экран добавления подключения в AdaptiveVPN для Android по ссылке, QR-коду или файлу"></a></td>
+  </tr></tbody>
+</table>
+
+## С чего начать
+
+Для запуска нужен собственный VPS с доступом по SSH и входящим UDP-портом для VPN. Разверните сервер, выдайте приглашение и добавьте его на устройстве. [Быстрый старт в Windows](#быстрый-старт-в-windows) · [Быстрый старт в Linux](#быстрый-старт-в-linux) · [Подключение Android](docs/CLIENTS.md#android)
 
 ## Быстрый старт в Windows
 
@@ -191,3 +214,4 @@ avp-admin policy add-app com.example.app
 - [Сервер, SSH, обновление и диагностика](docs/DEPLOYMENT.md)
 - [Клиенты Windows, Linux и Android](docs/CLIENTS.md)
 - [Архитектура и сборка](docs/ARCHITECTURE.md) · [Протокол](docs/PROTOCOL.md) · [Модель угроз](docs/THREAT_MODEL.md) · [Дорожная карта](ROADMAP.md)
+- [Журнал изменений](CHANGELOG.md) · [Ошибки и предложения](https://github.com/artemov-dev/adaptivevpn/issues)
