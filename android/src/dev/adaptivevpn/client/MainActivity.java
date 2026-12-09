@@ -136,6 +136,7 @@ public final class MainActivity extends Activity {
         scanButton.setOnClickListener(v -> chooseQrSource());
         importButton.setOnClickListener(v -> chooseProfile());
         appExclusionsButton.setOnClickListener(v -> chooseExcludedApps());
+        findViewById(R.id.route_mode).setOnClickListener(v -> chooseRouteMode());
         connectButton.setOnClickListener(v -> {
             importMessage = null;
             if (VpnClientService.isSystemManaged()) {
@@ -177,7 +178,7 @@ public final class MainActivity extends Activity {
         List<String> packages = new ArrayList<>(labels.keySet());
         packages.sort(Comparator.comparing((String name) -> labels.get(name), Collator.getInstance())
                 .thenComparing(Comparator.naturalOrder()));
-        Set<String> selected = AppExclusions.read(this);
+        Set<String> selected = VpnPreferences.excludedApps(this);
         String[] choices = new String[packages.size()];
         boolean[] checked = new boolean[packages.size()];
         for (int i = 0; i < packages.size(); i++) {
@@ -195,13 +196,33 @@ public final class MainActivity extends Activity {
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.save_app_exclusions, (dialog, button) -> {
-                    AppExclusions.save(this, selected);
+                    VpnPreferences.saveExcludedApps(this, selected);
                     int message = R.string.app_exclusions_saved;
                     if (VpnClientService.isBusy()) {
                         message = VpnClientService.isSystemManaged()
                                 ? R.string.app_exclusions_reconnect_managed : R.string.app_exclusions_reconnect;
                     }
                     showNotice(getString(message));
+                })
+                .show();
+    }
+
+    private void chooseRouteMode() {
+        boolean limited = VpnPreferences.limitDirectRoutes(this);
+        String[] choices = {
+                getString(R.string.route_mode_full),
+                getString(R.string.route_mode_compat, VpnClientService.COMPAT_DIRECT_ROUTE_LIMIT)
+        };
+        new AlertDialog.Builder(this).setTitle(R.string.route_mode)
+                .setSingleChoiceItems(choices, limited ? 1 : 0, null)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.save_app_exclusions, (dialog, button) -> {
+                    boolean enabled = ((AlertDialog) dialog).getListView().getCheckedItemPosition() == 1;
+                    if (enabled != limited) {
+                        VpnPreferences.saveLimitDirectRoutes(this, enabled);
+                        showNotice(getString(VpnClientService.isBusy()
+                                ? R.string.route_mode_reconnect : R.string.route_mode_saved));
+                    }
                 })
                 .show();
     }

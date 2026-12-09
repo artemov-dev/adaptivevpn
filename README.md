@@ -1,14 +1,14 @@
 # AdaptiveVPN
 
-VPN для собственного VPS. Windows и Android могут направлять трафик к подсетям из списка RU напрямую. На Android администратор также может исключить из VPN отдельные приложения.
+VPN для собственного VPS. Windows и Android могут направлять трафик к подсетям из списка RU напрямую. На Android пользователь и администратор VPS могут исключать из VPN отдельные приложения.
 
-[Выпуск v0.1.14 для Windows и Linux](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.14) · [APK Android v0.1.13](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.13/AdaptiveVPN-Android-v0.1.13.apk) · [Журнал изменений](CHANGELOG.md)
+[Выпуск v0.1.15](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.15) · [APK Android v0.1.15](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-Android-v0.1.15.apk) · [Журнал изменений](CHANGELOG.md)
 
 ## Быстрый старт в Windows
 
 ### Установка инструментов
 
-Скачайте MSI для своей архитектуры, откройте его, подтвердите UAC и запустите **AdaptiveVPN** из меню «Пуск». Удаление доступно через список установленных приложений Windows. [MSI для x64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.14/AdaptiveVPN-windows-amd64.msi) · [MSI для ARM64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.14/AdaptiveVPN-windows-arm64.msi) · [Установка, обновление и удаление](docs/CLIENTS.md#установка-в-windows)
+Скачайте MSI для своей архитектуры, откройте его, подтвердите UAC и запустите **AdaptiveVPN** из меню «Пуск». Удаление доступно через список установленных приложений Windows. [MSI для x64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-windows-amd64.msi) · [MSI для ARM64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-windows-arm64.msi) · [Установка, обновление и удаление](docs/CLIENTS.md#установка-в-windows)
 
 ### Параметры VPS
 
@@ -68,6 +68,8 @@ avp-client connect -config "$env:LOCALAPPDATA\AdaptiveVPN\OwnerProfiles\vps\clie
 
 **Android.** Скопируйте приглашение. В приложении нажмите «Добавить подключение», «Вставить», «Продолжить» и «Подключить». [Установка и подключение на Android](docs/CLIENTS.md#android)
 
+В Android v0.1.15 доступен режим для устройств, на которых Android показывает «Нет подключения к Интернету» при работающем VPN и большом списке маршрутов. [Режим совместимости для маршрутов RU](docs/CLIENTS.md#режим-совместимости-для-маршрутов-ru)
+
 ### Отзыв доступа устройства
 
 Найдите устройство в списке и подставьте его полный ID вместо `DEVICE_ID`.
@@ -102,7 +104,7 @@ avp-admin policy add-app com.example.app
         *) printf '%s\n' 'AdaptiveVPN supports Linux AMD64 and ARM64' >&2; exit 1 ;;
     esac
 
-    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.14
+    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15
     archive="avp-linux-$arch.tar.gz"
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT

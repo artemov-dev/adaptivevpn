@@ -19,17 +19,24 @@ import java.io.File;
 import java.io.IOException;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class VpnClientService extends VpnService {
     static final String START = "dev.adaptivevpn.client.START";
     static final String STOP = "dev.adaptivevpn.client.STOP";
+    // Leave room in Android's shared Binder buffer for LinkProperties and callbacks.
+    static final int COMPAT_DIRECT_ROUTE_LIMIT = 1700;
     private static final String TAG = "AdaptiveVPN";
     private static final String CHANNEL = "vpn";
     private static volatile VpnClientService instance;
@@ -46,6 +53,7 @@ public final class VpnClientService extends VpnService {
     private final Map<Network, UnderlyingNetwork> networks = new HashMap<>();
     private long networkRevision;
     private volatile Set<String> localExcludedApps = Collections.emptySet();
+    private boolean limitDirectRoutes;
     private boolean stopping;
     private boolean destroyed;
 
@@ -132,7 +140,8 @@ public final class VpnClientService extends VpnService {
             return START_NOT_STICKY;
         }
         try {
-            localExcludedApps = AppExclusions.read(this);
+            localExcludedApps = VpnPreferences.excludedApps(this);
+            limitDirectRoutes = VpnPreferences.limitDirectRoutes(this);
             watchUnderlyingNetwork();
             ParcelFileDescriptor[] signal = ParcelFileDescriptor.createPipe();
             stopSignal = signal[1];
@@ -482,11 +491,7 @@ public final class VpnClientService extends VpnService {
                     .addRoute("0.0.0.0", 0);
             // The client must be able to reach the server outside its own tunnel.
             builder.addDisallowedApplication(getPackageName());
-            JSONArray direct = settings.getJSONArray("direct");
-            for (int i = 0; i < direct.length(); i++) {
-                String[] prefix = direct.getString(i).split("/", 2);
-                builder.excludeRoute(new IpPrefix(InetAddress.getByName(prefix[0]), Integer.parseInt(prefix[1])));
-            }
+            applyDirectRoutes(builder, settings.getJSONArray("direct"));
             JSONArray dns = settings.optJSONArray("dns");
             if (dns != null) {
                 for (int i = 0; i < dns.length(); i++) {
@@ -526,6 +531,24 @@ public final class VpnClientService extends VpnService {
         } catch (Exception error) {
             Log.e(TAG, "Could not apply the VPN network settings", error);
             return -1;
+        }
+    }
+
+    private void applyDirectRoutes(Builder builder, JSONArray direct) throws JSONException, UnknownHostException {
+        List<IpPrefix> prefixes = new ArrayList<>(direct.length());
+        for (int i = 0; i < direct.length(); i++) {
+            String[] prefix = direct.getString(i).split("/", 2);
+            prefixes.add(new IpPrefix(InetAddress.getByName(prefix[0]), Integer.parseInt(prefix[1])));
+        }
+        if (limitDirectRoutes && prefixes.size() > COMPAT_DIRECT_ROUTE_LIMIT) {
+            // Policy prefixes are disjoint, so widest first keeps the most addresses direct.
+            prefixes.sort(Comparator.comparingInt(IpPrefix::getPrefixLength));
+            Log.i(TAG, "DIRECT_ROUTES_LIMITED installed=" + COMPAT_DIRECT_ROUTE_LIMIT
+                    + " available=" + prefixes.size());
+            prefixes = prefixes.subList(0, COMPAT_DIRECT_ROUTE_LIMIT);
+        }
+        for (IpPrefix prefix : prefixes) {
+            builder.excludeRoute(prefix);
         }
     }
 

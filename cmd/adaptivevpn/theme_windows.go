@@ -5,8 +5,6 @@ import (
 	"image"
 	"image/color"
 	"unsafe"
-
-	"golang.org/x/sys/windows/registry"
 )
 
 const (
@@ -28,7 +26,7 @@ type palette struct {
 	text, muted, disabled, warning, error        uintptr
 	mint, mintDown, onMint, accentText           uintptr
 	active, activeText, halo, haloOuter          uintptr
-	dark, contrast                               bool
+	contrast                                     bool
 }
 
 var darkPalette = palette{
@@ -36,14 +34,6 @@ var darkPalette = palette{
 	text: 0xFAF6F1, muted: 0xD1C0AB, disabled: 0xAA9782, warning: 0x87D2FD, error: 0xA2A2F6,
 	mint: 0xC3E876, mintDown: 0xA9CE58, onMint: 0x1F2509, accentText: 0xC3E876,
 	active: 0x493625, activeText: 0xFAF6F1, halo: 0x443425, haloOuter: 0x3D2B1A,
-	dark: true,
-}
-
-var lightPalette = palette{
-	background: 0xF9F8F5, sidebar: 0xF1F4ED, surface: 0xFFFFFF, outline: 0x867567, field: 0xF6F2EE,
-	text: 0x2A2514, muted: 0x5C5344, disabled: 0x746B61, warning: 0x0B4B84, error: 0x2725A2,
-	mint: 0xC3E876, mintDown: 0xA9CE58, onMint: 0x1F2509, accentText: 0x475D14,
-	active: 0xE2F2DC, activeText: 0x2A2514, halo: 0xD5EDC7, haloOuter: 0xE4F4DF,
 }
 
 type highContrast struct {
@@ -73,14 +63,7 @@ func readPalette() palette {
 	if ok, _, _ := winSystemParameters.Call(0x0042, uintptr(contrast.size), uintptr(unsafe.Pointer(&contrast)), 0); ok != 0 && contrast.flags&1 != 0 {
 		return contrastPalette()
 	}
-	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE)
-	if err == nil {
-		defer key.Close()
-		if light, _, err := key.GetIntegerValue("AppsUseLightTheme"); err == nil && light == 0 {
-			return darkPalette
-		}
-	}
-	return lightPalette
+	return darkPalette
 }
 
 type themeBrushes struct{ field, surface, background uintptr }
@@ -157,7 +140,7 @@ func applyWindowTheme(hwnd uintptr, colors palette) {
 		return
 	}
 	var dark uint32
-	if colors.dark {
+	if !colors.contrast {
 		dark = 1
 	}
 	winSetDWMAttribute.Call(hwnd, 20, uintptr(unsafe.Pointer(&dark)), 4) // DWMWA_USE_IMMERSIVE_DARK_MODE

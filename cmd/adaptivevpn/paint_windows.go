@@ -238,11 +238,8 @@ func (view connectionView) marker(colors palette) (uintptr, string) {
 func (app *application) paintConnection(dc uintptr, left, right int) {
 	view := app.connectionView()
 	accent, symbol := view.marker(app.colors)
-	ink := app.colors.onMint
 	if app.colors.contrast {
 		accent = app.colors.mint
-	} else if !app.colors.dark && view.visual != visualConnected {
-		ink = app.colors.surface
 	}
 	drawText(dc, app.bounds(left, 24, right, 76), "Подключение", app.fonts.title, app.colors.text, 0x24)
 	drawShape(dc, app.bounds(left, 92, right, connectionCardBottom), app.px(20), app.colors.surface, app.colors.outline, false)
@@ -257,7 +254,7 @@ func (app *application) paintConnection(dc uintptr, left, right int) {
 	}
 	marker := app.bounds(left+24, 113, left+44, 133)
 	drawShape(dc, marker, 0, accent, noOutline, true)
-	drawText(dc, marker, symbol, app.fonts.button, ink, 0x25)
+	drawText(dc, marker, symbol, app.fonts.button, app.colors.onMint, 0x25)
 	if view.busy() {
 		drawShape(dc, app.bounds(left+24, 251, left+156, 257), app.px(6), app.colors.surface, app.colors.outline, false)
 		start := left + 24 + app.progressFrame*14

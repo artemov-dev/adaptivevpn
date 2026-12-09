@@ -19,4 +19,9 @@
     <string name="app_exclusions_reconnect">Переподключите VPN, чтобы применить исключения</string>
     <string name="app_exclusions_reconnect_managed">Переподключите VPN в настройках Android, чтобы применить исключения</string>
     <string name="no_apps_to_exclude">На телефоне нет приложений для выбора</string>
+    <string name="route_mode">Прямые маршруты RU</string>
+    <string name="route_mode_full">Все маршруты RU напрямую</string>
+    <string name="route_mode_compat">Режим совместимости\nДо %1$,d маршрутов RU напрямую. Остальные через VPN.</string>
+    <string name="route_mode_saved">Режим маршрутизации сохранён для этого телефона</string>
+    <string name="route_mode_reconnect">Переподключите VPN, чтобы применить режим маршрутизации</string>
 </resources>
