@@ -200,8 +200,10 @@ jobs:
       - name: Test x64 Setup installation, upgrade, repair and uninstall
         shell: powershell
         run: |
+          $version = $env:GITHUB_REF_NAME -replace '^(release-)?v', ''
           ./installer/windows/Test-Setup.ps1 -SetupPath dist/AdaptiveVPN-windows-amd64-Setup.exe `
               -PreviousMsiPath "$env:RUNNER_TEMP/avp-msi-logs/previous.msi" `
+              -Version $version `
               -ExpectedGui "$env:RUNNER_TEMP/avp-msi-amd64/AdaptiveVPN.exe" `
               -LogDirectory "$env:RUNNER_TEMP/avp-setup-logs"
       - name: Upload Windows Installer test logs

@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)] [string] $SetupPath,
     [Parameter(Mandatory)] [string] $PreviousMsiPath,
+    [Parameter(Mandatory)] [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $Version,
     [Parameter(Mandatory)] [string] $ExpectedGui,
     [Parameter(Mandatory)] [string] $LogDirectory
 )
@@ -46,10 +47,12 @@ function Invoke-Setup([string] $Operation, [string] $Name) {
 }
 
 function Assert-Installed {
+    $entries = @(Get-VisibleEntries)
     if ((Get-Service AdaptiveVPN).Status -ne 'Running' -or
         (Get-ItemPropertyValue -LiteralPath $ownerKey -Name OperatorSid) -ne $identity.User.Value -or
         (Get-FileHash -LiteralPath $gui).Hash -ne $expectedHash -or
-        -not (Test-Path -LiteralPath $menu) -or @(Get-VisibleEntries).Count -ne 1) {
+        -not (Test-Path -LiteralPath $menu) -or $entries.Count -ne 1 -or
+        [version]$entries[0].DisplayVersion -notin @([version]$Version, [version]"$Version.0")) {
         throw 'Setup installed unexpected files, service configuration, or application entries.'
     }
 }
