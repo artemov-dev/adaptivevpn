@@ -135,6 +135,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
           $root = Join-Path $env:RUNNER_TEMP 'avp-setup-tools'
           $null = [IO.Directory]::CreateDirectory($root)
           $wixVersion = '6.0.2'
@@ -159,11 +160,14 @@ jobs:
           $zigVersion = '0.15.2'
           $zigDirectory = "zig-x86_64-windows-$zigVersion"
           $archive = Join-Path $root 'zig.zip'
-          Invoke-WebRequest -UseBasicParsing "https://ziglang.org/download/$zigVersion/$zigDirectory.zip" -OutFile $archive
+          curl.exe --fail --silent --show-error --location --connect-timeout 20 --max-time 120 --retry 2 `
+              -o $archive "https://ziglang.org/download/$zigVersion/$zigDirectory.zip"
+          if ($LASTEXITCODE -ne 0) { throw 'Zig download failed.' }
           if ((Get-FileHash -LiteralPath $archive).Hash -ne '3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c') {
               throw 'Zig archive hash mismatch.'
           }
-          Expand-Archive -LiteralPath $archive -DestinationPath $root
+          tar.exe -xf $archive -C $root
+          if ($LASTEXITCODE -ne 0) { throw 'Zig extraction failed.' }
           $wixDirectory, (Join-Path $root $zigDirectory) | Add-Content -LiteralPath $env:GITHUB_PATH -Encoding UTF8
           "AVP_WIX_SDK=$root" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding UTF8
       - name: Build and verify offline Windows installers
@@ -181,7 +185,7 @@ jobs:
               ./installer/windows/Build-Setup.ps1 -MsiPath "dist/$msiName" -Architecture $arch `
                   -WixSdkDirectory $env:AVP_WIX_SDK -OutputPath $setup
               $extracted = Join-Path $env:RUNNER_TEMP "avp-setup-extracted-$arch"
-              wix burn extract $setup -o $extracted
+              wix burn extract $setup -o $extracted -oba "$extracted-ba"
               if ($LASTEXITCODE -ne 0) { throw "Setup extraction failed: $arch" }
               $embedded = Join-Path $extracted "WixAttachedContainer/$msiName"
               if ((Get-FileHash -LiteralPath $embedded).Hash -ne (Get-FileHash -LiteralPath "dist/$msiName").Hash) {

@@ -74,7 +74,7 @@ foreach ($name in @('wixtoolset.bootstrapperapplicationapi', 'wixtoolset.wixstan
 
 Для ARM64 передайте `-Architecture arm64` и MSI для ARM64. Сборка сверяет платформу с метаданными MSI и берёт из пакета версию продукта.
 
-Содержимое EXE можно проверить командой `wix burn extract .\dist\AdaptiveVPN-windows-amd64-Setup.exe -o .\extracted`. Сравните SHA-256 исходного MSI и `extracted\WixAttachedContainer\AdaptiveVPN-windows-amd64.msi` командами `Get-FileHash`. На Windows с установленным AdaptiveVPN запустите EXE с параметрами `-layout <каталог> -quiet -log <журнал>` и проверьте `AdaptiveVPNInstalledVersion` в журнале. Режим `-layout` выполняет обнаружение и копирует комплект без установки.
+Содержимое EXE можно проверить командой `wix burn extract .\dist\AdaptiveVPN-windows-amd64-Setup.exe -o .\extracted -oba .\extracted-ba`. Сравните SHA-256 исходного MSI и `extracted\WixAttachedContainer\AdaptiveVPN-windows-amd64.msi` командами `Get-FileHash`. На Windows с установленным AdaptiveVPN запустите EXE с параметрами `-layout <каталог> -quiet -log <журнал>` и проверьте `AdaptiveVPNInstalledVersion` в журнале. Режим `-layout` выполняет обнаружение и копирует комплект без установки.
 
 Для сквозной проверки подготовьте отдельную Windows VM с контрольной точкой, Setup текущей и предыдущей версии и MSI предыдущей версии. Отключите сетевые адаптеры VM и убедитесь, что отсутствуют маршруты по умолчанию для IPv4 и IPv6. Записывайте журнал каждого запуска параметром `-log <файл>`.
 
