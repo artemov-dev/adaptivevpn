@@ -1,7 +1,9 @@
-name: Release server image
+name: Prepare release packages
 
 on:
   push:
+    branches:
+      - 'release-v[0-9]+.[0-9]+.[0-9]+'
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
@@ -24,17 +26,21 @@ jobs:
       - name: Run tests
         run: go test ./...
       - name: Set up ARM64 emulation
+        if: github.ref_type == 'tag'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
       - name: Set up Docker Buildx
+        if: github.ref_type == 'tag'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
+        if: github.ref_type == 'tag'
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       - name: Publish both server architectures
         id: image
+        if: github.ref_type == 'tag'
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/avp-server"
           version="${GITHUB_REF_NAME#v}"
@@ -107,7 +113,7 @@ jobs:
   windows-installer:
     needs: release
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -125,39 +131,94 @@ jobs:
         with:
           name: adaptivevpn-${{ github.ref_name }}-msi-actions
           path: msi-input
-      - name: Build offline Windows installers and their checksums
+      - name: Set up WiX and Zig
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $root = Join-Path $env:RUNNER_TEMP 'avp-setup-tools'
+          $null = [IO.Directory]::CreateDirectory($root)
+          $wixVersion = '6.0.2'
+          $wixDirectory = Join-Path $root 'wix'
+          dotnet tool install wix --tool-path $wixDirectory --version $wixVersion
+          if ($LASTEXITCODE -ne 0) { throw 'WiX CLI installation failed.' }
+          $wix = Join-Path $wixDirectory 'wix.exe'
+          foreach ($extension in 'WixToolset.BootstrapperApplications.wixext','WixToolset.Util.wixext') {
+              & $wix extension add -g "$extension/$wixVersion"
+              if ($LASTEXITCODE -ne 0) { throw "WiX extension installation failed: $extension" }
+          }
+          $sdkHashes = @{
+              'wixtoolset.bootstrapperapplicationapi' = '899a3d88db31098d87fbb24c2e72fa1d2dbacf9b38af73a91dae762b0653e6f5'
+              'wixtoolset.wixstandardbootstrapperapplicationfunctionapi' = 'c5d5d3ce835859cd9cfce8428f9111e052e0358334b7cef7000b8099a78e7742'
+          }
+          foreach ($name in $sdkHashes.Keys) {
+              $archive = Join-Path $root "$name.zip"
+              Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/$name/$wixVersion/$name.$wixVersion.nupkg" -OutFile $archive
+              if ((Get-FileHash -LiteralPath $archive).Hash -ne $sdkHashes[$name]) { throw "WiX SDK hash mismatch: $name" }
+              Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $root $name)
+          }
+          $zigVersion = '0.15.2'
+          $zigDirectory = "zig-x86_64-windows-$zigVersion"
+          $archive = Join-Path $root 'zig.zip'
+          Invoke-WebRequest -UseBasicParsing "https://ziglang.org/download/$zigVersion/$zigDirectory.zip" -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive).Hash -ne '3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c') {
+              throw 'Zig archive hash mismatch.'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $root
+          $wixDirectory, (Join-Path $root $zigDirectory) | Add-Content -LiteralPath $env:GITHUB_PATH -Encoding UTF8
+          "AVP_WIX_SDK=$root" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding UTF8
+      - name: Build and verify offline Windows installers
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:GITHUB_REF_NAME -replace '^(release-)?v', ''
           foreach ($arch in @('amd64', 'arm64')) {
               $payload = Join-Path $env:RUNNER_TEMP "avp-msi-$arch"
               Expand-Archive -LiteralPath "msi-input/avp-windows-$arch.zip" -DestinationPath $payload
               ./installer/windows/Build-MSI.ps1 -PayloadDirectory $payload -ActionsExecutable "msi-input/avp-msi-actions-$arch.exe" `
                   -Architecture $arch -Version $version -OutputPath "dist/AdaptiveVPN-windows-$arch.msi"
+              $msiName = "AdaptiveVPN-windows-$arch.msi"
+              $setup = "dist/AdaptiveVPN-windows-$arch-Setup.exe"
+              ./installer/windows/Build-Setup.ps1 -MsiPath "dist/$msiName" -Architecture $arch `
+                  -WixSdkDirectory $env:AVP_WIX_SDK -OutputPath $setup
+              $extracted = Join-Path $env:RUNNER_TEMP "avp-setup-extracted-$arch"
+              wix burn extract $setup -o $extracted
+              if ($LASTEXITCODE -ne 0) { throw "Setup extraction failed: $arch" }
+              $embedded = Join-Path $extracted "WixAttachedContainer/$msiName"
+              if ((Get-FileHash -LiteralPath $embedded).Hash -ne (Get-FileHash -LiteralPath "dist/$msiName").Hash) {
+                  throw "Embedded MSI hash mismatch: $arch"
+              }
           }
-          Get-ChildItem dist -Filter '*.msi' | Sort-Object Name | ForEach-Object {
+          Get-ChildItem dist -Filter '*-Setup.exe' | Sort-Object Name | ForEach-Object {
               '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant(), $_.Name
-          } | Set-Content -LiteralPath dist/SHA256SUMS-windows-msi -Encoding Ascii
-      - name: Test x64 installation, upgrade, rollback and uninstall
+          } | Set-Content -LiteralPath dist/SHA256SUMS-windows-setup -Encoding Ascii
+      - name: Test x64 MSI installation, upgrade, rollback and uninstall
         shell: powershell
         run: |
           ./installer/windows/Test-MSI.ps1 -Package dist/AdaptiveVPN-windows-amd64.msi `
               -PayloadDirectory "$env:RUNNER_TEMP/avp-msi-amd64" -ActionsExecutable msi-input/avp-msi-actions-amd64.exe `
               -LogDirectory "$env:RUNNER_TEMP/avp-msi-logs"
+      - name: Test x64 Setup installation, upgrade, repair and uninstall
+        shell: powershell
+        run: |
+          ./installer/windows/Test-Setup.ps1 -SetupPath dist/AdaptiveVPN-windows-amd64-Setup.exe `
+              -PreviousMsiPath "$env:RUNNER_TEMP/avp-msi-logs/previous.msi" `
+              -ExpectedGui "$env:RUNNER_TEMP/avp-msi-amd64/AdaptiveVPN.exe" `
+              -LogDirectory "$env:RUNNER_TEMP/avp-setup-logs"
       - name: Upload Windows Installer test logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: adaptivevpn-${{ github.ref_name }}-msi-logs
-          path: ${{ runner.temp }}/avp-msi-logs/*.log
+          path: |
+            ${{ runner.temp }}/avp-msi-logs/*.log
+            ${{ runner.temp }}/avp-setup-logs/*.log
       - name: Upload Windows installers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: adaptivevpn-${{ github.ref_name }}-windows-msi
+          name: adaptivevpn-${{ github.ref_name }}-windows-setup
           path: |
-            dist/*.msi
-            dist/SHA256SUMS-windows-msi
+            dist/*-Setup.exe
+            dist/SHA256SUMS-windows-setup
           if-no-files-found: error
 
   release-assets:
@@ -180,13 +241,13 @@ jobs:
       - name: Download tested Windows installers
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: adaptivevpn-${{ github.ref_name }}-windows-msi
+          name: adaptivevpn-${{ github.ref_name }}-windows-setup
           path: release-assets
-      - name: Verify MSI checksums and generate the release checksum file
+      - name: Verify Setup checksums and generate the staging checksum file
         working-directory: release-assets
         run: |
-          sed 's/\r$//' SHA256SUMS-windows-msi | sha256sum --check --strict -
-          sha256sum AdaptiveVPN-windows-{amd64,arm64}.msi \
+          sed 's/\r$//' SHA256SUMS-windows-setup | sha256sum --check --strict -
+          sha256sum AdaptiveVPN-windows-{amd64,arm64}-Setup.exe \
             avp-linux-{amd64,arm64}.tar.gz avp-windows-{amd64,arm64}.zip > SHA256SUMS
           sha256sum --check --strict SHA256SUMS
       - name: Upload the complete release bundle
@@ -194,7 +255,7 @@ jobs:
         with:
           name: adaptivevpn-${{ github.ref_name }}-release-assets
           path: |
-            release-assets/*.msi
+            release-assets/*-Setup.exe
             release-assets/*.tar.gz
             release-assets/*.zip
             release-assets/SHA256SUMS

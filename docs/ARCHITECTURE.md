@@ -46,6 +46,72 @@ Windows Installer управляет файлами, ярлыком, регис�
 
 Разделы «Сервер» и «Правила» используют те же операции управления по SSH, блокировку на VPS и проверку политики, что и `avp-admin`. Мастер установки в главном окне и `avp-setup.exe` определяют каталог профиля и запускают `avp-admin.exe` одним способом. Отдельная консоль сохраняет интерактивные запросы OpenSSH. [Создание отдельной консоли Windows](https://learn.microsoft.com/en-us/windows/console/creation-of-a-console)
 
+### Установщик Windows
+
+`Setup.exe` — автономная оболочка WiX Burn. Она содержит MSI целиком. Windows Installer выполняет установку, обслуживание и удаление файлов и службы. У оболочки свой постоянный код обновления, а поиск AdaptiveVPN идёт по коду обновления, прочитанному из вложенного MSI. Burn записывает найденную версию в `AdaptiveVPNInstalledVersion`. Поиск работает и для установки напрямую из MSI. [WiX Burn](https://docs.firegiant.com/wix/tools/burn/) · [Поиск продукта Windows Installer](https://docs.firegiant.com/wix/schema/util/productsearch/)
+
+Русский мастер показывает обе версии. На чистой системе предлагается установка, при более ранней версии — обновление. Для соответствующего MSI той же версии доступны переустановка с заменой файлов и удаление с подтверждением. При более новой версии остаётся возможность открыть уже установленный клиент в сеансе оператора. Профили, ключи и настройки хранятся отдельно от файлов MSI.
+
+Setup сохраняет имя исходного MSI во вложенном пакете. При переустановке он сверяет это имя с зарегистрированным в Windows Installer. Если установленный напрямую пакет назывался иначе, мастер объясняет, как использовать исходный MSI для восстановления. Удаление остаётся доступным в Setup. [Имена пакетов Windows Installer](https://learn.microsoft.com/en-us/windows/win32/msi/windows-installer-best-practices#keep-package-names-and-package-codes-consistent)
+
+Нативное расширение WixStdBA передаёт действия штатным кнопкам Burn. Переустановка запрашивает замену всех файлов MSI. До повышения прав расширение запоминает SID вызывающего пользователя и передаёт его в MSI при чистой установке. MSI сохраняет прежнего оператора при обслуживании. Для открытия клиента расширение сверяет SID текущего процесса с SID оператора, проверяет отсутствие повышения прав и запускает установленный EXE из `Program Files`. [Расширение WixStdBA](https://docs.firegiant.com/wix/schema/wxs/payload/#bafunctions-from-extension-namespace-httpwixtoolsetorgschemasv4wxsbal)
+
+Для сборки нужны готовый MSI нужной архитектуры, Windows PowerShell, WiX CLI с расширениями BootstrapperApplications и Util и Zig 0.15.2. Zig собирает нативное расширение для x64 и ARM64. Пример для x64 использует .NET SDK и WiX 6.0.2. [WiX 6.0.2](https://github.com/wixtoolset/wix/releases/tag/v6.0.2) · [Zig 0.15.2](https://ziglang.org/download/0.15.2/release-notes.html)
+
+```powershell
+dotnet tool install --global wix --version 6.0.2
+wix extension add -g WixToolset.BootstrapperApplications.wixext/6.0.2
+wix extension add -g WixToolset.Util.wixext/6.0.2
+$sdk = New-Item -ItemType Directory -Force .\dist\wix-sdk
+foreach ($name in @('wixtoolset.bootstrapperapplicationapi', 'wixtoolset.wixstandardbootstrapperapplicationfunctionapi')) {
+    $archive = Join-Path $sdk.FullName "$name.zip"
+    Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/$name/6.0.2/$name.6.0.2.nupkg" -OutFile $archive
+    Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $sdk.FullName $name) -Force
+}
+.\installer\windows\Build-Setup.ps1 -MsiPath .\dist\AdaptiveVPN-windows-amd64.msi `
+  -WixSdkDirectory $sdk.FullName -Architecture amd64 -OutputPath .\dist\AdaptiveVPN-windows-amd64-Setup.exe
+```
+
+Для ARM64 передайте `-Architecture arm64` и MSI для ARM64. Сборка сверяет платформу с метаданными MSI и берёт из пакета версию продукта.
+
+Содержимое EXE можно проверить командой `wix burn extract .\dist\AdaptiveVPN-windows-amd64-Setup.exe -o .\extracted`. Сравните SHA-256 исходного MSI и `extracted\WixAttachedContainer\AdaptiveVPN-windows-amd64.msi` командами `Get-FileHash`. На Windows с установленным AdaptiveVPN запустите EXE с параметрами `-layout <каталог> -quiet -log <журнал>` и проверьте `AdaptiveVPNInstalledVersion` в журнале. Режим `-layout` выполняет обнаружение и копирует комплект без установки.
+
+Для сквозной проверки подготовьте отдельную Windows VM с контрольной точкой, Setup текущей и предыдущей версии и MSI предыдущей версии. Отключите сетевые адаптеры VM и убедитесь, что отсутствуют маршруты по умолчанию для IPv4 и IPv6. Записывайте журнал каждого запуска параметром `-log <файл>`.
+
+1. Выполните чистую установку. Проверьте запуск службы, ярлык, запись автозапуска, SHA-256 `AdaptiveVPN.exe` и одну запись AdaptiveVPN в списке приложений Windows. Удалите клиент через мастер.
+2. Установите предыдущую версию напрямую из MSI под тестовым оператором. Сохраните тестовый профиль, ключ, выбранный профиль и настройку автоподключения. Обновитесь через Setup и сравните сохранённые данные и SID оператора.
+3. Закройте окно клиента и замените `AdaptiveVPN.exe` тестовым файлом. Выполните переустановку и сравните SHA-256 восстановленного EXE с пакетом. Из сеанса оператора откройте клиент через Setup и проверьте, что процесс запущен с обычными правами и может опросить службу.
+4. Откройте Setup предыдущей версии и проверьте, что мастер сообщает об установленной более новой версии. Повторите запуск с `-quiet -norestart` и сравните версию MSI и PID службы до и после попытки.
+5. Подтвердите удаление через мастер. Проверьте удаление службы, программы, ярлыка и системной записи автозапуска. Сравните данные профиля и пользовательские настройки с сохранёнными перед обновлением.
+6. Проверьте переустановку той же версии, установленной напрямую из MSI под исходным именем. Повторите с переименованным пакетом и проверьте пояснение мастера, отказ `-repair -quiet` и возможность удаления.
+
+На Windows 11 x64 этот прогон прошёл с отключёнными сетевыми адаптерами VM. Перед обновлением, переустановкой и удалением через кнопки мастера службу AdaptiveVPN останавливали, чтобы проверить действия без диалога о занятых файлах. Тихое обслуживание проверено отдельно с работающей службой. При переустановке той же версии поверх отдельного MSI Windows сохраняет две записи AdaptiveVPN в списке приложений. Удаление через Setup убирает обе. Для ARM64 проверены сборка, архитектура EXE и SHA-256 вложенного MSI.
+
+#### Подготовка выпуска Windows
+
+GitHub Actions собирает Setup из внутреннего MSI и сверяет SHA-256 вложенного пакета для каждой архитектуры. На Windows x64 CI проверяет чистую установку, переход с предыдущего MSI, восстановление повреждённого файла и удаление. Ветка `release-v*` запускает сборку кандидата для этих проверок. Релизный тег публикует серверный образ и встраивает его digest в `avp-admin`.
+
+Для публикации скачайте артефакт `adaptivevpn-<тег>-release-assets` из прогона тега. Проверьте `SHA256SUMS` перед переносом в среду подписи. На Windows с доступом к доверенному сертификату выполните подпись обеих архитектур. Скрипт подписывает движок Burn и собранный EXE, проверяет сертификат и метку времени. Закрытый ключ остаётся у поставщика подписи. [Подпись WiX Burn](https://docs.firegiant.com/wix/tools/signing/) · [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/using-signtool-to-sign-a-file)
+
+```powershell
+foreach ($arch in 'amd64','arm64') {
+    $name = "AdaptiveVPN-windows-$arch-Setup.exe"
+    .\installer\windows\Sign-Setup.ps1 -SetupPath ".\release-assets\$name" `
+        -OutputPath ".\signed\$name" -CertificateThumbprint $thumbprint -TimestampServer $timestampServer
+}
+```
+
+Укажите отпечаток сертификата в `$thumbprint` и HTTPS-адрес службы RFC 3161 в `$timestampServer`. Для сертификата в хранилище компьютера передайте `-MachineStore`. При подписи через другой сервис соблюдайте ту же последовательность `wix burn detach`, подпись движка, `wix burn reattach`, подпись EXE и проверка обеих подписей.
+
+Замените оба EXE в комплекте подписанными. Затем пересчитайте SHA-256 установщиков и архивов. Перед публикацией проверьте подписи, номер и дату выпуска в журнале изменений, состав файлов и ссылки из README и справки. Для Windows в выпуск входят Setup и портативные ZIP.
+
+```bash
+cd release-assets
+sha256sum AdaptiveVPN-windows-{amd64,arm64}-Setup.exe \
+  avp-linux-{amd64,arm64}.tar.gz avp-windows-{amd64,arm64}.zip > SHA256SUMS
+sha256sum --check --strict SHA256SUMS
+```
+
 ### Обновление политики в активном сеансе
 
 Клиенты Windows и Android запрашивают полный JSON политики раз в 6 часов по действующему HTTP/3-соединению. При подключении и переподключении Android сначала открывает аутентифицированное соединение с VPN-сервером. При наличии пригодного кэша клиент запускает туннель с сохранёнными правилами и сразу запрашивает актуальную политику в фоне по тому же соединению. Без кэша клиент ждёт политику до 10 секунд перед запуском туннеля.

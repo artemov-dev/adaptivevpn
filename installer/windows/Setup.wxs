@@ -1,0 +1,43 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Bundle Name="AdaptiveVPN"
+          Manufacturer="AdaptiveVPN"
+          Version="$(var.ProductVersion)"
+          UpgradeCode="{36E0F8C6-F321-4ABC-86F9-D690B02A3736}"
+          IconSourceFile="$(var.IconPath)"
+          Compressed="yes">
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense"
+                                              LicenseUrl=""
+                                              ThemeFile="$(var.ThemeDirectory)\SetupTheme.xml"
+                                              LocalizationFile="$(var.ThemeDirectory)\Setup.ru.wxl"
+                                              SuppressOptionsUI="yes" />
+      <Payload SourceFile="$(var.ThemeFunctionsPath)" Name="SetupActions.dll" bal:BAFunctions="yes" />
+    </BootstrapperApplication>
+
+    <Variable Name="AdaptiveVPNReady" Type="numeric" Value="0" />
+    <Variable Name="AdaptiveVPNMsiPresent" Type="numeric" Value="0" />
+    <Variable Name="AdaptiveVPNCanRepair" Type="numeric" Value="0" />
+    <Variable Name="AdaptiveVPNRepairRequested" Type="numeric" Value="0" />
+    <Variable Name="AdaptiveVPNMsiName" Type="string" Value="$(var.MsiName)" />
+    <Variable Name="AdaptiveVPNMsiProductCode" Type="string" Value="$(var.MsiProductCode)" />
+    <Variable Name="AdaptiveVPNCanOpen" Type="numeric" Value="0" />
+    <Variable Name="AdaptiveVPNFreshOperator" Type="string" Value="" Hidden="yes" />
+
+    <bal:Condition Condition="NOT AdaptiveVPNRepairRequested OR NOT AdaptiveVPNMsiPresent OR AdaptiveVPNCanRepair"
+                   Message="Для восстановления используйте исходный MSI под именем, с которым он был установлен." />
+
+    <util:ProductSearch Id="FindInstalledAdaptiveVPN"
+                        UpgradeCode="$(var.MsiUpgradeCode)"
+                        Result="version"
+                        Variable="AdaptiveVPNInstalledVersion" />
+
+    <Chain>
+      <MsiPackage Id="AdaptiveVPNMsi" SourceFile="$(var.MsiPath)" Compressed="yes" Visible="no">
+        <MsiProperty Name="AVPOPERATOR" Value="[AdaptiveVPNFreshOperator]"
+                     Condition="AdaptiveVPNFreshOperator AND AdaptiveVPNInstalledVersion = v0.0.0.0" />
+      </MsiPackage>
+    </Chain>
+  </Bundle>
+</Wix>

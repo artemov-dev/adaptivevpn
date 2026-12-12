@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Theme xmlns="http://wixtoolset.org/schemas/v4/thmutil">
+  <Font Id="0" Height="-15" Weight="400" Foreground="windowtext" Background="window">Segoe UI</Font>
+  <Font Id="1" Height="-25" Weight="600" Foreground="windowtext">Segoe UI</Font>
+  <Window Width="580" Height="283" HexStyle="100a0000" FontId="0" Caption="#(loc.Caption)">
+    <Label X="24" Y="18" Width="-24" Height="37" FontId="1" Visible="yes">AdaptiveVPN</Label>
+
+    <!-- Both registration states share the same visible maintenance controls. -->
+    <Page Name="Install" />
+    <Page Name="Modify" />
+    <Page Name="ActionHandlers">
+      <Button Name="InstallButton" X="0" Y="0" Width="1" Height="1" />
+      <Button Name="RepairButton" X="0" Y="0" Width="1" Height="1" />
+      <Button Name="UninstallButton" X="0" Y="0" Width="1" Height="1" />
+    </Page>
+    <Label X="24" Y="67" Width="-24" Height="25" FontId="0" DisablePrefix="yes" VisibleCondition="AdaptiveVPNReady">
+      <Text>#(loc.InstalledVersion)</Text>
+      <Text Condition="AdaptiveVPNInstalledVersion = v0.0.0.0">#(loc.SetupVersion)</Text>
+    </Label>
+    <Label X="24" Y="100" Width="-24" Height="58" FontId="0" DisablePrefix="yes" VisibleCondition="AdaptiveVPNReady">
+      <Text>#(loc.InstallDescription)</Text>
+      <Text Condition="AdaptiveVPNInstalledVersion &gt; WixBundleVersion">#(loc.NewerDescription)</Text>
+      <Text Condition="AdaptiveVPNInstalledVersion = WixBundleVersion AND AdaptiveVPNMsiPresent AND AdaptiveVPNCanRepair">#(loc.SameDescription)</Text>
+      <Text Condition="AdaptiveVPNInstalledVersion = WixBundleVersion AND AdaptiveVPNMsiPresent AND NOT AdaptiveVPNCanRepair">#(loc.DifferentSourceDescription)</Text>
+      <Text Condition="AdaptiveVPNInstalledVersion = WixBundleVersion AND NOT AdaptiveVPNMsiPresent">#(loc.OtherPackageDescription)</Text>
+      <Text Condition="AdaptiveVPNInstalledVersion &gt; v0.0.0.0 AND AdaptiveVPNInstalledVersion &lt; WixBundleVersion">#(loc.UpdateDescription)</Text>
+    </Label>
+    <Button Name="InstallOrUpdateButton" X="24" Y="167" Width="164" Height="34" TabStop="yes" FontId="0"
+            VisibleCondition="AdaptiveVPNReady AND AdaptiveVPNInstalledVersion &lt; WixBundleVersion">
+      <Text>#(loc.InstallButton)</Text>
+      <Text Condition="AdaptiveVPNInstalledVersion &gt; v0.0.0.0">#(loc.UpdateButton)</Text>
+    </Button>
+    <Button Name="RestoreButton" X="201" Y="167" Width="164" Height="34" TabStop="yes" FontId="0"
+            VisibleCondition="AdaptiveVPNReady AND AdaptiveVPNInstalledVersion = WixBundleVersion AND AdaptiveVPNCanRepair">#(loc.RepairButton)</Button>
+    <Button Name="RemoveButton" X="378" Y="167" Width="164" Height="34" TabStop="yes" FontId="0"
+            VisibleCondition="AdaptiveVPNReady AND AdaptiveVPNInstalledVersion = WixBundleVersion AND AdaptiveVPNMsiPresent">#(loc.UninstallButton)</Button>
+    <Button Name="OpenInstalledButton" X="24" Y="167" Width="164" Height="34" TabStop="yes" FontId="0"
+            VisibleCondition="AdaptiveVPNReady AND AdaptiveVPNCanOpen AND AdaptiveVPNInstalledVersion &gt;= WixBundleVersion">#(loc.OpenButton)</Button>
+    <Button X="-24" Y="-24" Width="104" Height="34" TabStop="yes" FontId="0" VisibleCondition="AdaptiveVPNReady">
+      <Text>#(loc.CloseButton)</Text>
+      <CloseWindowAction />
+    </Button>
+
+    <Page Name="Loading">
+      <Label X="24" Y="67" Width="-24" Height="30" FontId="0">#(loc.Loading)</Label>
+    </Page>
+    <Page Name="Progress">
+      <Label X="24" Y="67" Width="-24" Height="30" FontId="0">#(loc.Progress)</Label>
+      <Progressbar Name="OverallCalculatedProgressbar" X="24" Y="107" Width="-24" Height="16" />
+      <Button Name="ProgressCancelButton" X="-24" Y="-24" Width="104" Height="34" TabStop="yes" FontId="0">#(loc.CancelButton)</Button>
+    </Page>
+    <Page Name="Success">
+      <Label X="24" Y="67" Width="-24" Height="50" FontId="0">
+        <Text>#(loc.Completed)</Text>
+        <Text Condition="WixBundleAction = 4 OR WixBundleAction = 3">#(loc.Removed)</Text>
+        <Text Condition="WixBundleAction = 6">#(loc.Installed)</Text>
+        <Text Condition="WixBundleAction = 8">#(loc.Repaired)</Text>
+      </Label>
+      <Label X="24" Y="128" Width="-24" Height="52" FontId="0" VisibleCondition="WixStdBARestartRequired">#(loc.RestartRequired)</Label>
+      <Button Name="OpenFinishedButton" X="24" Y="-24" Width="164" Height="34" TabStop="yes" FontId="0"
+              VisibleCondition="AdaptiveVPNCanOpen AND NOT WixStdBARestartRequired AND (WixBundleAction = 6 OR WixBundleAction = 8)">#(loc.OpenButton)</Button>
+      <Button Name="SuccessRestartButton" X="24" Y="-24" Width="164" Height="34" TabStop="yes" FontId="0" HideWhenDisabled="yes">#(loc.RestartButton)</Button>
+      <Button X="-24" Y="-24" Width="104" Height="34" TabStop="yes" FontId="0">
+        <Text>#(loc.CloseButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+    <Page Name="Failure">
+      <Label X="24" Y="67" Width="-24" Height="29" FontId="0">#(loc.Failed)</Label>
+      <Hypertext Name="FailureMessageText" X="24" Y="105" Width="-24" Height="54" FontId="0" HideWhenDisabled="yes" />
+      <Hypertext Name="FailureLogFileLink" X="24" Y="172" Width="-24" Height="28" FontId="0" TabStop="yes" HideWhenDisabled="yes">#(loc.LogLink)</Hypertext>
+      <Button Name="FailureRestartButton" X="24" Y="-24" Width="164" Height="34" TabStop="yes" FontId="0" HideWhenDisabled="yes">#(loc.RestartButton)</Button>
+      <Button X="-24" Y="-24" Width="104" Height="34" TabStop="yes" FontId="0">
+        <Text>#(loc.CloseButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+    <Page Name="Help">
+      <Label X="24" Y="67" Width="-24" Height="129" FontId="0">#(loc.Help)</Label>
+      <Button X="-24" Y="-24" Width="104" Height="34" TabStop="yes" FontId="0">
+        <Text>#(loc.CloseButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+  </Window>
+</Theme>

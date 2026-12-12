@@ -2,7 +2,7 @@
 
 **VPN на вашем VPS для Windows, Android и Linux.** Управляйте подключениями и правилами из окна Windows или через `avp-admin`.
 
-[Скачать Windows x64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-windows-amd64.msi) · [Windows ARM64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-windows-arm64.msi) · [Android APK](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-Android-v0.1.15.apk) · [Linux и все файлы v0.1.15](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.15)
+[Скачать Setup для Windows x64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.16/AdaptiveVPN-windows-amd64-Setup.exe) · [Setup для Windows ARM64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.16/AdaptiveVPN-windows-arm64-Setup.exe) · [Android APK v0.1.15](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-Android-v0.1.15.apk) · [Linux и все файлы v0.1.16](https://github.com/artemov-dev/adaptivevpn/releases/tag/v0.1.16)
 
 ## Преимущества
 
@@ -31,7 +31,7 @@
 
 ### Установка инструментов
 
-Скачайте MSI для своей архитектуры, откройте его, подтвердите UAC и запустите **AdaptiveVPN** из меню «Пуск». Удаление доступно через список установленных приложений Windows. [MSI для x64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-windows-amd64.msi) · [MSI для ARM64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15/AdaptiveVPN-windows-arm64.msi) · [Установка, обновление и удаление](docs/CLIENTS.md#установка-в-windows)
+Скачайте `Setup.exe` для своей архитектуры и запустите его из учётной записи, которой нужен доступ к VPN. Нажмите «Установить» или «Обновить», подтвердите UAC и откройте **AdaptiveVPN**. Установщик работает без интернета. [Установка, обновление и удаление](docs/CLIENTS.md#установка-в-windows)
 
 ### Параметры VPS
 
@@ -127,7 +127,7 @@ avp-admin policy add-app com.example.app
         *) printf '%s\n' 'AdaptiveVPN supports Linux AMD64 and ARM64' >&2; exit 1 ;;
     esac
 
-    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.15
+    release=https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.16
     archive="avp-linux-$arch.tar.gz"
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT

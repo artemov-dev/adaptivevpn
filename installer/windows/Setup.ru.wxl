@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization xmlns="http://wixtoolset.org/schemas/v4/wxl" Culture="ru-RU" Language="1049">
+  <String Id="Caption" Value="Установка AdaptiveVPN" />
+  <String Id="SetupVersion" Value="Версия установщика [WixBundleVersion]" />
+  <String Id="InstalledVersion" Value="Установлена версия [AdaptiveVPNInstalledVersion]. В установщике версия [WixBundleVersion]." />
+  <String Id="InstallDescription" Value="Мастер установит приложение и службу AdaptiveVPN." />
+  <String Id="UpdateDescription" Value="Мастер обновит AdaptiveVPN с сохранением профилей и настроек." />
+  <String Id="SameDescription" Value="Эта версия уже установлена. Переустановка восстановит файлы приложения и службы. При удалении профили сохранятся." />
+  <String Id="DifferentSourceDescription" Value="Для восстановления используйте исходный MSI под именем, с которым он был установлен. Удаление доступно здесь." />
+  <String Id="NewerDescription" Value="На компьютере уже установлена более новая версия." />
+  <String Id="OtherPackageDescription" Value="Установлен пакет другой архитектуры. Для обслуживания откройте установщик соответствующей архитектуры." />
+  <String Id="InstallButton" Value="Установить" />
+  <String Id="UpdateButton" Value="Обновить" />
+  <String Id="RepairButton" Value="Переустановить" />
+  <String Id="UninstallButton" Value="Удалить" />
+  <String Id="OpenButton" Value="Открыть AdaptiveVPN" />
+  <String Id="CloseButton" Value="Закрыть" />
+  <String Id="CancelButton" Value="Отмена" />
+  <String Id="Loading" Value="Проверяем установленную версию…" />
+  <String Id="Progress" Value="Выполняем операцию…" />
+  <String Id="Completed" Value="Операция завершена." />
+  <String Id="Installed" Value="AdaptiveVPN готов к работе." />
+  <String Id="Repaired" Value="Переустановка AdaptiveVPN завершена." />
+  <String Id="Removed" Value="AdaptiveVPN удалён. Профили и настройки сохранены." />
+  <String Id="RestartRequired" Value="Перезагрузите компьютер, чтобы завершить операцию." />
+  <String Id="RestartButton" Value="Перезагрузить" />
+  <String Id="Failed" Value="Не удалось завершить операцию." />
+  <String Id="LogLink" Value="&lt;a href=&quot;#&quot;&gt;Открыть журнал установщика&lt;/a&gt;" />
+  <String Id="Help" Value="/install — установка&#xA;/repair — восстановление&#xA;/uninstall — удаление&#xA;/passive или /quiet — запуск без мастера&#xA;/log &lt;файл&gt; — записать журнал&#xA;/norestart — отложить перезагрузку" />
+  <String Id="ConfirmCancelMessage" Value="Закрыть мастер установки AdaptiveVPN?" />
+  <String Id="ExecuteUpgradeRelatedBundleMessage" Value="Предыдущая версия" />
+  <String Id="FilesInUseTitle" Value="Приложение используется" />
+  <String Id="FilesInUseLabel" Value="Эти приложения используют файлы AdaptiveVPN." />
+  <String Id="FilesInUseNetfxCloseRadioButton" Value="Закрыть приложения" />
+  <String Id="FilesInUseCloseRadioButton" Value="Закрыть приложения и попробовать открыть их после завершения" />
+  <String Id="FilesInUseDontCloseRadioButton" Value="Закрыть приложения позже. Потребуется перезагрузка" />
+  <String Id="FilesInUseRetryButton" Value="Повторить" />
+  <String Id="FilesInUseIgnoreButton" Value="Продолжить" />
+  <String Id="FilesInUseExitButton" Value="Выйти" />
+</WixLocalization>
