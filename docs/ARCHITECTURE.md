@@ -91,24 +91,10 @@ foreach ($name in @('wixtoolset.bootstrapperapplicationapi', 'wixtoolset.wixstan
 
 GitHub Actions собирает Setup из внутреннего MSI и сверяет SHA-256 вложенного пакета для каждой архитектуры. На Windows x64 CI проверяет чистую установку, переход с предыдущего MSI, восстановление повреждённого файла и удаление. Ветка `release-v*` запускает сборку кандидата для этих проверок. Релизный тег публикует серверный образ и встраивает его digest в `avp-admin`.
 
-Для публикации скачайте артефакт `adaptivevpn-<тег>-release-assets` из прогона тега. Проверьте `SHA256SUMS` перед переносом в среду подписи. На Windows с доступом к доверенному сертификату выполните подпись обеих архитектур. Скрипт подписывает движок Burn и собранный EXE, проверяет сертификат и метку времени. Закрытый ключ остаётся у поставщика подписи. [Подпись WiX Burn](https://docs.firegiant.com/wix/tools/signing/) · [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/using-signtool-to-sign-a-file)
-
-```powershell
-foreach ($arch in 'amd64','arm64') {
-    $name = "AdaptiveVPN-windows-$arch-Setup.exe"
-    .\installer\windows\Sign-Setup.ps1 -SetupPath ".\release-assets\$name" `
-        -OutputPath ".\signed\$name" -CertificateThumbprint $thumbprint -TimestampServer $timestampServer
-}
-```
-
-Укажите отпечаток сертификата в `$thumbprint` и HTTPS-адрес службы RFC 3161 в `$timestampServer`. Для сертификата в хранилище компьютера передайте `-MachineStore`. При подписи через другой сервис соблюдайте ту же последовательность `wix burn detach`, подпись движка, `wix burn reattach`, подпись EXE и проверка обеих подписей.
-
-Замените оба EXE в комплекте подписанными. Затем пересчитайте SHA-256 установщиков и архивов. Перед публикацией проверьте подписи, номер и дату выпуска в журнале изменений, состав файлов и ссылки из README и справки. Для Windows в выпуск входят Setup и портативные ZIP.
+Для публикации скачайте артефакт `adaptivevpn-<тег>-release-assets` из прогона тега. Сверьте номер и дату выпуска в журнале изменений, состав файлов и ссылки из README и справки. Для Windows в выпуск входят Setup и портативные ZIP. Целостность файлов проверяется по `SHA256SUMS` из артефакта CI.
 
 ```bash
 cd release-assets
-sha256sum AdaptiveVPN-windows-{amd64,arm64}-Setup.exe \
-  avp-linux-{amd64,arm64}.tar.gz avp-windows-{amd64,arm64}.zip > SHA256SUMS
 sha256sum --check --strict SHA256SUMS
 ```
 
@@ -158,7 +144,7 @@ go build -o ./bin/ ./cmd/avp-admin ./cmd/avp-client ./cmd/avp-server
 mkdir -p bin
 (
   export GOOS=windows GOARCH=amd64
-  go build -ldflags="-X main.releaseImage=ghcr.io/artemov-dev/avp-server:0.1.15" -o ./bin/avp-admin.exe ./cmd/avp-admin
+  go build -ldflags="-X main.releaseImage=ghcr.io/artemov-dev/avp-server:0.1.16" -o ./bin/avp-admin.exe ./cmd/avp-admin
   go build -o ./bin/avp-client.exe ./cmd/avp-client
   go build -ldflags="-H=windowsgui" -o ./bin/avp-setup.exe ./cmd/avp-setup
 )

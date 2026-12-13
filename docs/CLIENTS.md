@@ -44,6 +44,8 @@ sudo "$HOME/.local/bin/avp-client" -config "${XDG_CONFIG_HOME:-$HOME/.config}/ad
 
 Скачайте автономный Setup v0.1.16 для своей архитектуры. Сверьте SHA-256 по файлу `SHA256SUMS`. [Setup для x64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.16/AdaptiveVPN-windows-amd64-Setup.exe) · [Setup для ARM64](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.16/AdaptiveVPN-windows-arm64-Setup.exe) · [Контрольные суммы](https://github.com/artemov-dev/adaptivevpn/releases/download/v0.1.16/SHA256SUMS)
 
+Установщики v0.1.16 выпущены без цифровой подписи. Windows может показать предупреждение. В PowerShell командой `Get-FileHash -Algorithm SHA256 .\AdaptiveVPN-windows-amd64-Setup.exe` можно сверить контрольную сумму скачанного Setup для x64. Для ARM64 укажите имя скачанного файла.
+
 1. Запустите `Setup.exe` из учётной записи, которой нужен доступ к VPN. При чистой установке эта учётная запись становится оператором службы. При обновлении сохраняется прежний оператор.
 2. Нажмите «Установить» и подтвердите UAC. Setup устанавливает клиент, командные инструменты, Wintun и фоновую службу без доступа к интернету.
 3. Нажмите «Открыть AdaptiveVPN» или запустите клиент из меню «Пуск» под учётной записью оператора. Для использования CLI откройте новое окно терминала, чтобы Windows подхватила обновлённый `PATH`.
